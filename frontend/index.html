@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>论文管理</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+</head>
+<body>
+<div id="app">
+  <!-- Sidebar -->
+  <aside id="sidebar">
+    <div id="sidebar-header">
+      <span>论文列表</span>
+      <button id="btn-refresh" title="刷新">↺</button>
+    </div>
+    <ul id="paper-list"></ul>
+  </aside>
+
+  <!-- Center panel -->
+  <main id="center">
+    <div id="center-tabs">
+      <button class="tab active" data-tab="pdf">PDF 查看</button>
+      <button class="tab" data-tab="kb">知识库</button>
+      <button id="btn-settings" title="设置">⚙</button>
+    </div>
+
+    <!-- PDF view -->
+    <div id="panel-pdf" class="panel active">
+      <div id="pdf-toolbar">
+        <span id="parse-status">← 从左侧选择论文</span>
+      </div>
+      <div id="pdf-container"></div>
+    </div>
+
+    <!-- KB view -->
+    <div id="panel-kb" class="panel">
+      <div id="kb-toolbar">
+        <input id="kb-search" type="text" placeholder="搜索关键词…">
+        <button id="btn-kb-search">搜索</button>
+      </div>
+      <div id="kb-body">
+        <div id="kb-list-col">
+          <ul id="kb-list"></ul>
+          <div id="kb-search-results"></div>
+        </div>
+        <div id="kb-content-col">
+          <div id="kb-content"></div>
+          <div id="kb-chat-area">
+            <div id="kb-messages"></div>
+            <div id="kb-input-row">
+              <textarea id="kb-input" placeholder="基于知识库提问…" rows="2"></textarea>
+              <button id="btn-kb-send">发送</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Chat panel -->
+  <aside id="chat-panel">
+    <div id="chat-header">
+      <span id="chat-paper-name">未选择论文</span>
+      <div>
+        <button id="btn-summarize" disabled>精读论文</button>
+        <button id="btn-save" disabled>保存</button>
+      </div>
+    </div>
+    <div id="messages"></div>
+    <div id="citation-bubble" style="display:none">
+      <span id="citation-text"></span>
+      <button id="btn-citation-clear" title="清除">×</button>
+    </div>
+    <div id="chat-input-row">
+      <textarea id="chat-input" placeholder="输入问题… (Ctrl+Enter 发送)" rows="3" disabled></textarea>
+      <button id="btn-send" disabled>发送</button>
+    </div>
+  </aside>
+</div>
+
+<!-- Settings modal -->
+<div id="modal-settings" class="modal" style="display:none">
+  <div class="modal-box">
+    <h3>设置</h3>
+    <label>工作区路径
+      <div class="row-input">
+        <input id="cfg-workspace" type="text" readonly>
+        <button id="btn-pick-workspace">选择…</button>
+      </div>
+    </label>
+    <label>API Base URL<input id="cfg-api-base" type="text"></label>
+    <label>API Key<input id="cfg-api-key" type="password"></label>
+    <label>模型名<input id="cfg-model" type="text"></label>
+    <label>精读论文 Prompt
+      <textarea id="cfg-prompt" rows="8"></textarea>
+      <button id="btn-reset-prompt">恢复默认</button>
+    </label>
+    <div class="modal-actions">
+      <button id="btn-settings-cancel">取消</button>
+      <button id="btn-settings-save" class="primary">保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- Save dialog -->
+<div id="modal-save" class="modal" style="display:none">
+  <div class="modal-box">
+    <h3>选择要保存的内容</h3>
+    <div id="save-msg-list"></div>
+    <div class="modal-actions">
+      <button id="btn-save-cancel">取消</button>
+      <button id="btn-save-confirm" class="primary">保存到知识库</button>
+    </div>
+  </div>
+</div>
+
+<!-- Setup prompt -->
+<div id="modal-setup" class="modal" style="display:none">
+  <div class="modal-box">
+    <h3>欢迎使用论文管理</h3>
+    <p>请先选择工作区文件夹（将在其中创建 PDFs/ 和 summaries/ 子目录）</p>
+    <button id="btn-setup-workspace" class="primary">选择工作区</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+<script src="pdf_viewer.js"></script>
+<script src="chat.js"></script>
+<script src="kb.js"></script>
+</body>
+</html>
