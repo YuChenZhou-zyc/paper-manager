@@ -1,7 +1,7 @@
 // Knowledge base module
 
 const kbModule = (() => {
-  let kbMessages = [];
+  const KATEX_OPTS = { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false };
 
   async function loadList() {
     const files = await fetch('/api/kb').then(r => r.json());
@@ -21,7 +21,9 @@ const kbModule = (() => {
     if (li) li.classList.add('active');
     document.getElementById('kb-search-results').innerHTML = '';
     const text = await fetch(`/api/kb/${encodeURIComponent(name)}`).then(r => r.text());
-    document.getElementById('kb-content').innerHTML = marked.parse(text);
+    const el = document.getElementById('kb-content');
+    el.innerHTML = marked.parse(text);
+    renderMathInElement(el, KATEX_OPTS);
   }
 
   async function search() {
@@ -41,62 +43,9 @@ const kbModule = (() => {
     });
   }
 
-  // KB chat
-  async function sendKbMessage() {
-    const input = document.getElementById('kb-input');
-    const text = input.value.trim();
-    if (!text) return;
-    input.value = '';
-
-    kbMessages.push({ role: 'user', content: text });
-    appendKbMsg('user', text);
-
-    document.getElementById('btn-kb-send').disabled = true;
-    const bubble = appendKbMsg('assistant', '');
-    let full = '';
-
-    const resp = await fetch('/api/kb/chat', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ messages: kbMessages }),
-    });
-    const reader = resp.body.getReader();
-    const dec = new TextDecoder();
-    let buf = '';
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split('\n');
-      buf = lines.pop();
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
-        const raw = line.slice(6);
-        if (raw === '[DONE]') break;
-        const data = JSON.parse(raw);
-        if (data.content) { full += data.content; bubble.innerHTML = marked.parse(full); }
-      }
-    }
-    if (full) kbMessages.push({ role: 'assistant', content: full });
-    document.getElementById('btn-kb-send').disabled = false;
-  }
-
-  function appendKbMsg(role, content) {
-    const box = document.getElementById('kb-messages');
-    const div = document.createElement('div');
-    div.style.cssText = `margin:4px 0;font-size:12px;color:${role==='user'?'#4f6ef7':'#333'}`;
-    div.innerHTML = role === 'user' ? `<b>问：</b>${content}` : `<b>答：</b>${content}`;
-    box.appendChild(div);
-    box.scrollTop = box.scrollHeight;
-    return div;
-  }
-
   document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-kb-search').addEventListener('click', search);
     document.getElementById('kb-search').addEventListener('keydown', e => { if (e.key === 'Enter') search(); });
-    document.getElementById('btn-kb-send').addEventListener('click', sendKbMessage);
-    document.getElementById('kb-input').addEventListener('keydown', e => {
-      if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); sendKbMessage(); }
-    });
   });
 
   return { loadList, loadFile };

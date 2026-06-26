@@ -5,8 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>论文管理</title>
 <link rel="stylesheet" href="style.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 </head>
 <body>
 <div id="app">
@@ -14,14 +16,24 @@
   <aside id="sidebar">
     <div id="sidebar-header">
       <span>论文列表</span>
-      <button id="btn-refresh" title="刷新">↺</button>
+      <div style="display:flex;gap:4px">
+        <button id="btn-new-folder" title="新建文件夹">📁+</button>
+        <button id="btn-refresh" title="刷新">↺</button>
+      </div>
+    </div>
+    <div id="arxiv-row">
+      <input id="arxiv-input" placeholder="arXiv ID 或链接…">
+      <select id="arxiv-folder"><option value="">根目录</option></select>
+      <button id="btn-arxiv-dl">↓</button>
     </div>
     <ul id="paper-list"></ul>
   </aside>
+  <div class="resize-handle" id="handle-l"></div>
 
   <!-- Center panel -->
   <main id="center">
     <div id="center-tabs">
+      <button id="btn-toggle-sidebar" title="折叠侧栏">☰</button>
       <button class="tab active" data-tab="pdf">PDF 查看</button>
       <button class="tab" data-tab="kb">知识库</button>
       <button id="btn-settings" title="设置">⚙</button>
@@ -59,22 +71,28 @@
       </div>
     </div>
   </main>
+  <div class="resize-handle" id="handle-r"></div>
 
   <!-- Chat panel -->
   <aside id="chat-panel">
     <div id="chat-header">
+      <div id="chat-mode-tabs">
+        <button class="mode-tab active" data-mode="paper">论文</button>
+        <button class="mode-tab" data-mode="kb">知识库</button>
+      </div>
       <span id="chat-paper-name">未选择论文</span>
-      <div>
+      <div id="paper-actions">
         <button id="btn-summarize" disabled>精读论文</button>
         <button id="btn-save" disabled>保存</button>
       </div>
     </div>
     <div id="messages"></div>
     <div id="citation-bubble" style="display:none">
-      <span id="citation-text"></span>
+      <textarea id="citation-text" placeholder="粘贴 PDF 中选中的文本…" rows="2"></textarea>
       <button id="btn-citation-clear" title="清除">×</button>
     </div>
     <div id="chat-input-row">
+      <button id="btn-cite" title="引用PDF选中内容">引用</button>
       <textarea id="chat-input" placeholder="输入问题… (Ctrl+Enter 发送)" rows="3" disabled></textarea>
       <button id="btn-send" disabled>发送</button>
     </div>
@@ -124,6 +142,12 @@
     <p>请先选择工作区文件夹（将在其中创建 PDFs/ 和 summaries/ 子目录）</p>
     <button id="btn-setup-workspace" class="primary">选择工作区</button>
   </div>
+</div>
+
+<div id="ctx-menu" style="display:none">
+  <div class="ctx-item" id="ctx-rename">重命名</div>
+  <div class="ctx-item" id="ctx-move">移动到…</div>
+  <div class="ctx-item ctx-danger" id="ctx-delete">删除</div>
 </div>
 
 <script src="app.js"></script>

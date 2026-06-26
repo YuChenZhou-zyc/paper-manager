@@ -65,8 +65,21 @@ def api_papers():
     ws = workspace()
     if not ws or not ws.exists():
         return jsonify([])
-    pdfs = sorted((ws / 'PDFs').glob('*.pdf'), key=lambda p: p.name.lower())
-    return jsonify([p.name for p in pdfs])
+    pdf_dir = ws / 'PDFs'
+    result = []
+    # Subdirectories (including empty ones)
+    for d in sorted(pdf_dir.rglob('*')):
+        if d.is_dir():
+            rel = str(d.relative_to(pdf_dir)).replace('\\', '/')
+            parent = str(d.parent.relative_to(pdf_dir)).replace('\\', '/') if d.parent != pdf_dir else ''
+            result.append({'name': rel, 'display': d.name, 'folder': parent, 'is_folder': True})
+    # PDFs
+    for p in sorted(pdf_dir.rglob('*.pdf'), key=lambda x: (str(x.parent), x.name.lower())):
+        rel = p.relative_to(pdf_dir)
+        parts = rel.parts
+        folder = '/'.join(parts[:-1]) if len(parts) > 1 else ''
+        result.append({'name': str(rel).replace('\\', '/'), 'display': parts[-1], 'folder': folder})
+    return jsonify(result)
 
 
 @app.route('/api/pdf/<path:name>')
@@ -107,6 +120,73 @@ def api_pdf_parse_status(name):
     if cache_path.exists():
         return jsonify({'status': 'done'})
     return jsonify({'status': _parse_status.get(name, 'none')})
+
+
+@app.route('/api/folder/create', methods=['POST'])
+def api_folder_create():
+    name = request.json.get('name', '').strip('/')
+    if not name:
+        return jsonify({'error': 'empty'}), 400
+    (workspace() / 'PDFs' / name).mkdir(parents=True, exist_ok=True)
+    return jsonify({'ok': True})
+
+
+@app.route('/api/file/rename', methods=['POST'])
+def api_file_rename():
+    old = request.json['old']
+    new_name = request.json['new']
+    pdf_dir = workspace() / 'PDFs'
+    old_path = pdf_dir / old
+    old_path.rename(old_path.parent / new_name)
+    return jsonify({'ok': True})
+
+
+@app.route('/api/file/delete', methods=['POST'])
+def api_file_delete():
+    import shutil
+    target = workspace() / 'PDFs' / request.json['path']
+    shutil.rmtree(str(target)) if target.is_dir() else target.unlink()
+    return jsonify({'ok': True})
+
+
+@app.route('/api/file/move', methods=['POST'])
+def api_file_move():
+    pdf_dir = workspace() / 'PDFs'
+    src = pdf_dir / request.json['src']
+    dest_dir = pdf_dir / request.json['folder'] if request.json.get('folder') else pdf_dir
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    src.rename(dest_dir / src.name)
+    return jsonify({'ok': True})
+
+
+# ── arxiv ─────────────────────────────────────────────────────────────────────
+
+@app.route('/api/arxiv/download', methods=['POST'])
+def api_arxiv_download():
+    import re, urllib.request as urlreq
+    url = request.json.get('url', '').strip()
+    folder = request.json.get('folder', '').strip('/')
+    m = re.search(r'(\d{4}\.\d{4,5}(?:v\d+)?)', url)
+    if not m:
+        return jsonify({'error': '无效的 arXiv ID'}), 400
+    arxiv_id = m.group(1)
+    ws = workspace()
+    dest_dir = ws / 'PDFs' / folder if folder else ws / 'PDFs'
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f'{arxiv_id}.pdf'
+    rel = str(dest.relative_to(ws / 'PDFs')).replace('\\', '/')
+    if dest.exists():
+        return jsonify({'name': rel, 'status': 'exists'})
+    try:
+        req = urlreq.Request(
+            f'https://arxiv.org/pdf/{arxiv_id}.pdf',
+            headers={'User-Agent': 'Mozilla/5.0'}
+        )
+        with urlreq.urlopen(req) as resp, open(str(dest), 'wb') as f:
+            f.write(resp.read())
+        return jsonify({'name': rel, 'status': 'downloaded'})
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 
 # ── chat ─────────────────────────────────────────────────────────────────────
@@ -226,16 +306,21 @@ def api_kb_chat():
     messages = data.get('messages', [])
     query = messages[-1]['content'] if messages else ''
 
-    # Gather relevant context from summaries
     context_parts = []
     if summaries_dir().exists():
+        all_mds = sorted(summaries_dir().glob('*.md'), key=lambda p: p.stat().st_mtime, reverse=True)
         q = query.lower()
-        for md in summaries_dir().glob('*.md'):
+        # keyword-matching first
+        for md in all_mds:
             text = md.read_text(encoding='utf-8')
-            if q and any(word in text.lower() for word in q.split() if len(word) > 1):
-                context_parts.append(f'### {md.stem}\n{text[:3000]}')
+            if q and q in text.lower():
+                context_parts.append(f'### {md.stem}\n{text[:4000]}')
             if len(context_parts) >= 5:
                 break
+        # fill up to 5 with most-recent if no matches
+        if not context_parts:
+            for md in all_mds[:5]:
+                context_parts.append(f'### {md.stem}\n{md.read_text(encoding="utf-8")[:4000]}')
 
     cfg = config.load()
     client = OpenAI(base_url=cfg['api_base'], api_key=cfg['api_key'])

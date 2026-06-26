@@ -15,33 +15,73 @@ function addToHistory(role, content, isSummary = false) {
   return msg;
 }
 
-// Citation state
-let currentCitation = null;
-
-function setCitation(text) {
-  currentCitation = text;
-  const bubble = document.getElementById('citation-bubble');
-  const el = document.getElementById('citation-text');
-  el.textContent = text.length > 150 ? text.slice(0, 150) + '…' : text;
-  bubble.style.display = 'flex';
+function getCitation() {
+  return document.getElementById('citation-text').value.trim();
 }
 
 function clearCitation() {
-  currentCitation = null;
+  document.getElementById('citation-text').value = '';
   document.getElementById('citation-bubble').style.display = 'none';
-  document.getElementById('citation-text').textContent = '';
 }
 
-document.addEventListener('pdf-text-selected', e => setCitation(e.detail.text));
+function renderKbHistory() {
+  const container = document.getElementById('messages');
+  container.innerHTML = '';
+  window.appState.kbHistory.forEach(m => window.appendMessageDOM(m.role, m.content));
+}
+
+async function sendKbMessage(text) {
+  const kb = window.appState.kbHistory;
+  kb.push({ role: 'user', content: text });
+  window.appendMessageDOM('user', text);
+
+  const btn = document.getElementById('btn-send');
+  btn.disabled = true;
+
+  const bubble = window.appendMessageDOM('assistant', '');
+  bubble.classList.add('loading-dots');
+  let full = '';
+
+  const resp = await fetch('/api/kb/chat', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ messages: kb }),
+  });
+  const reader = resp.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n'); buf = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const raw = line.slice(6);
+      if (raw === '[DONE]') break;
+      try {
+        const data = JSON.parse(raw);
+        if (data.content) {
+          bubble.classList.remove('loading-dots');
+          full += data.content;
+          bubble.innerHTML = marked.parse(full);
+          renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
+          document.getElementById('messages').scrollTop = 9999;
+        }
+      } catch {}
+    }
+  }
+  if (full) kb.push({ role: 'assistant', content: full });
+  btn.disabled = false;
+}
 
 async function sendMessage(content, isSummary = false) {
   const paper = window.appState.currentPaper;
   if (!paper) return;
 
-  // Prepend citation if present
   let fullContent = content;
-  if (currentCitation && !isSummary) {
-    fullContent = `关于以下内容：\n> ${currentCitation}\n\n${content}`;
+  const citation = getCitation();
+  if (citation && !isSummary) {
+    fullContent = `关于以下内容：\n> ${citation}\n\n${content}`;
     clearCitation();
   }
 
@@ -81,7 +121,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!text) return;
     input.value = '';
     input.style.height = 'auto';
-    sendMessage(text);
+    if (window.appState.chatMode === 'kb') {
+      sendKbMessage(text);
+    } else {
+      sendMessage(text);
+    }
   });
 
   input.addEventListener('keydown', e => {
@@ -93,10 +137,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const cfg = window.appState.config;
     const prompt = cfg.summarize_prompt || '请精读这篇论文并生成结构化笔记。';
     input.value = '';
+    sumBtn.classList.add('btn-loading');
     await sendMessage(prompt, true);
+    sumBtn.classList.remove('btn-loading');
   });
 
+  const citeBtn = document.getElementById('btn-cite');
+  citeBtn.addEventListener('mousedown', e => e.preventDefault());
+  citeBtn.addEventListener('click', async () => {
+    const frame = document.querySelector('#pdf-container iframe');
+    try { if (frame?.contentDocument) frame.contentDocument.execCommand('copy'); } catch(e) {}
+    await new Promise(r => setTimeout(r, 80));
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (!text) return;
+      document.getElementById('citation-text').value = text;
+      document.getElementById('citation-bubble').style.display = 'flex';
+    } catch(e) {}
+  });
   document.getElementById('btn-citation-clear').addEventListener('click', clearCitation);
 });
 
-window.chatModule = { sendMessage };
+window.chatModule = { sendMessage, renderKbHistory };

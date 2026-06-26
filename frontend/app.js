@@ -1,13 +1,72 @@
 // Global state
 const state = {
   currentPaper: null,
-  chatHistories: {},   // { paperName: [{role, content, is_summary, id}] }
+  chatHistories: {},
+  kbHistory: [],
   config: {},
+  chatMode: 'paper',
 };
+
+// ── Context menu ────────────────────────────────────────────────────────────
+
+let _ctx = null;
+
+function initCtxMenu() {
+  const menu = document.getElementById('ctx-menu');
+
+  document.getElementById('paper-list').addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const paper = e.target.closest('.paper-item');
+    const folder = e.target.closest('.folder-header');
+    if (paper) {
+      _ctx = { type: 'file', path: paper.dataset.name };
+      document.getElementById('ctx-move').style.display = '';
+    } else if (folder) {
+      _ctx = { type: 'folder', path: folder.dataset.path };
+      document.getElementById('ctx-move').style.display = 'none';
+    } else return;
+    menu.style.left = e.clientX + 'px';
+    menu.style.top = e.clientY + 'px';
+    menu.style.display = 'block';
+  });
+
+  document.addEventListener('click', () => { menu.style.display = 'none'; });
+
+  document.getElementById('ctx-rename').addEventListener('click', async () => {
+    if (!_ctx) return;
+    const oldName = _ctx.path.split('/').pop();
+    const baseName = _ctx.type === 'file' ? oldName.replace(/\.pdf$/i, '') : oldName;
+    const newBase = prompt('新名称：', baseName);
+    if (!newBase || newBase === baseName) return;
+    const newName = _ctx.type === 'file' ? newBase + '.pdf' : newBase;
+    await fetch('/api/file/rename', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({old: _ctx.path, new: newName}) });
+    if (state.currentPaper === _ctx.path) state.currentPaper = null;
+    await loadPapers();
+  });
+
+  document.getElementById('ctx-delete').addEventListener('click', async () => {
+    if (!_ctx) return;
+    if (!confirm(`删除 "${_ctx.path.split('/').pop()}"？`)) return;
+    await fetch('/api/file/delete', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: _ctx.path}) });
+    if (state.currentPaper?.startsWith(_ctx.path)) state.currentPaper = null;
+    await loadPapers();
+  });
+
+  document.getElementById('ctx-move').addEventListener('click', async () => {
+    if (!_ctx || _ctx.type !== 'file') return;
+    const folders = [...document.querySelectorAll('.folder-header')].map(h => h.dataset.path);
+    const dest = prompt('移动到文件夹（留空为根目录）：\n可选：' + (folders.join(', ') || '（无文件夹）'));
+    if (dest === null) return;
+    await fetch('/api/file/move', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({src: _ctx.path, folder: dest.trim()}) });
+    if (state.currentPaper === _ctx.path) state.currentPaper = null;
+    await loadPapers();
+  });
+}
 
 // ── Init ────────────────────────────────────────────────────────────────────
 
 async function init() {
+  initCtxMenu();
   state.config = await fetch('/api/config/full').then(r => r.json());
   if (!state.config.workspace) {
     document.getElementById('modal-setup').style.display = 'flex';
@@ -18,28 +77,77 @@ async function init() {
 }
 
 async function loadPapers() {
-  const papers = await fetch('/api/papers').then(r => r.json());
+  const items = await fetch('/api/papers').then(r => r.json());
   const list = document.getElementById('paper-list');
   list.innerHTML = '';
-  if (!papers.length) {
+
+  const folderMap = {}; // folderPath -> {display, papers[]}
+  items.filter(i => i.is_folder && !i.folder).forEach(f => {
+    if (!folderMap[f.name]) folderMap[f.name] = { display: f.display, papers: [] };
+  });
+  items.filter(i => !i.is_folder && i.folder).forEach(p => {
+    const top = p.folder.split('/')[0];
+    if (!folderMap[top]) folderMap[top] = { display: top, papers: [] };
+    if (p.folder === top) folderMap[top].papers.push(p);
+  });
+
+  const papers = items.filter(i => !i.is_folder);
+  if (!papers.length && !Object.keys(folderMap).length) {
     list.innerHTML = '<li style="color:#aaa;font-style:italic;padding:12px">将 PDF 放入工作区的 PDFs/ 文件夹</li>';
     return;
   }
-  papers.forEach(name => {
+
+  papers.filter(p => !p.folder).forEach(p => list.appendChild(makePaperLi(p)));
+
+  Object.entries(folderMap).sort(([a], [b]) => a.localeCompare(b)).forEach(([key, {display, papers: fps}]) => {
     const li = document.createElement('li');
-    li.textContent = name;
-    li.title = name;
-    li.addEventListener('click', () => selectPaper(name));
+    li.className = 'folder-item open';
+    const hdr = document.createElement('div');
+    hdr.className = 'folder-header';
+    hdr.dataset.path = key;
+    hdr.innerHTML = `<span class="folder-icon">▾</span>${display}`;
+    const ul = document.createElement('ul');
+    ul.className = 'folder-papers';
+    if (fps.length) {
+      fps.forEach(p => ul.appendChild(makePaperLi(p)));
+    } else {
+      const empty = document.createElement('li');
+      empty.style.cssText = 'padding:4px 10px;font-size:12px;color:#aaa;font-style:italic';
+      empty.textContent = '空文件夹';
+      ul.appendChild(empty);
+    }
+    hdr.addEventListener('click', () => {
+      li.classList.toggle('open');
+      hdr.querySelector('.folder-icon').textContent = li.classList.contains('open') ? '▾' : '▸';
+    });
+    li.append(hdr, ul);
     list.appendChild(li);
   });
+
+  // Update arxiv folder select
+  const sel = document.getElementById('arxiv-folder');
+  sel.innerHTML = '<option value="">根目录</option>';
+  Object.keys(folderMap).sort().forEach(f => {
+    sel.innerHTML += `<option value="${f}">${f}</option>`;
+  });
+}
+
+function makePaperLi(paper) {
+  const li = document.createElement('li');
+  li.className = 'paper-item';
+  li.dataset.name = paper.name;
+  li.textContent = paper.display;
+  li.title = paper.name;
+  li.addEventListener('click', () => selectPaper(paper.name));
+  return li;
 }
 
 async function selectPaper(name) {
   state.currentPaper = name;
-  document.querySelectorAll('#paper-list li').forEach(li => {
-    li.classList.toggle('active', li.textContent === name);
+  document.querySelectorAll('#paper-list .paper-item').forEach(li => {
+    li.classList.toggle('active', li.dataset.name === name);
   });
-  document.getElementById('chat-paper-name').textContent = name;
+  document.getElementById('chat-paper-name').textContent = name.split('/').pop();
   document.getElementById('btn-summarize').disabled = false;
   document.getElementById('btn-save').disabled = false;
   document.getElementById('btn-send').disabled = false;
@@ -51,7 +159,6 @@ async function selectPaper(name) {
 // ── Tab switching ───────────────────────────────────────────────────────────
 
 function bindUI() {
-  // Tabs
   document.querySelectorAll('#center-tabs .tab').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
@@ -62,8 +169,69 @@ function bindUI() {
     });
   });
 
-  // Refresh
   document.getElementById('btn-refresh').addEventListener('click', loadPapers);
+
+  document.querySelectorAll('.mode-tab').forEach(btn => {
+    btn.addEventListener('click', () => switchChatMode(btn.dataset.mode));
+  });
+
+  // Sidebar collapse
+  document.getElementById('btn-toggle-sidebar').addEventListener('click', () => {
+    const sidebar = document.getElementById('sidebar');
+    const collapsed = sidebar.classList.toggle('collapsed');
+    document.documentElement.style.setProperty('--sidebar-w', collapsed ? '0px' : '220px');
+  });
+
+  // New folder
+  document.getElementById('btn-new-folder').addEventListener('click', async () => {
+    const name = prompt('文件夹名称：');
+    if (!name?.trim()) return;
+    await fetch('/api/folder/create', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: name.trim()}) });
+    await loadPapers();
+  });
+
+  // ArXiv download
+  document.getElementById('btn-arxiv-dl').addEventListener('click', async () => {
+    const url = document.getElementById('arxiv-input').value.trim();
+    const folder = document.getElementById('arxiv-folder').value;
+    if (!url) return;
+    const btn = document.getElementById('btn-arxiv-dl');
+    btn.disabled = true; btn.classList.add('btn-loading');
+    const res = await fetch('/api/arxiv/download', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url, folder}) }).then(r => r.json()).catch(() => ({error: '网络错误'}));
+    btn.disabled = false; btn.classList.remove('btn-loading'); btn.textContent = '↓';
+    if (res.error) { alert(res.error); return; }
+    document.getElementById('arxiv-input').value = '';
+    await loadPapers();
+    if (res.name) selectPaper(res.name);
+  });
+  document.getElementById('arxiv-input').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('btn-arxiv-dl').click(); });
+
+  // Panel resize
+  let _drag = null;
+  document.querySelectorAll('.resize-handle').forEach(h => {
+    h.addEventListener('mousedown', e => {
+      _drag = h.id;
+      e.preventDefault();
+      const frame = document.querySelector('#pdf-container iframe');
+      if (frame) frame.style.pointerEvents = 'none';
+    });
+  });
+  document.addEventListener('mousemove', e => {
+    if (!_drag) return;
+    const root = document.documentElement;
+    if (_drag === 'handle-l') {
+      root.style.setProperty('--sidebar-w', Math.max(100, Math.min(400, e.clientX)) + 'px');
+    } else {
+      root.style.setProperty('--chat-w', Math.max(200, window.innerWidth - e.clientX) + 'px');
+    }
+  });
+  document.addEventListener('mouseup', () => {
+    if (_drag) {
+      _drag = null;
+      const frame = document.querySelector('#pdf-container iframe');
+      if (frame) frame.style.pointerEvents = '';
+    }
+  });
 
   // Settings
   document.getElementById('btn-settings').addEventListener('click', openSettings);
@@ -71,19 +239,12 @@ function bindUI() {
     document.getElementById('modal-settings').style.display = 'none';
   });
   document.getElementById('btn-settings-save').addEventListener('click', saveSettings);
-
-  // Pick workspace in settings
   document.getElementById('btn-pick-workspace').addEventListener('click', async () => {
     const path = await window.pywebview?.api?.pick_folder?.() || prompt('工作区路径：');
-    if (path) {
-      document.getElementById('cfg-workspace').value = typeof path === 'string' ? path : path[0];
-    }
+    if (path) document.getElementById('cfg-workspace').value = typeof path === 'string' ? path : path[0];
   });
-
-  // Reset prompt
   document.getElementById('btn-reset-prompt').addEventListener('click', async () => {
     const cfg = await fetch('/api/config/full').then(r => r.json());
-    // Fetch default from server which has DEFAULT_SUMMARIZE_PROMPT
     document.getElementById('cfg-prompt').value = cfg.summarize_prompt;
   });
 
@@ -92,13 +253,12 @@ function bindUI() {
     const path = await window.pywebview?.api?.pick_folder?.() || prompt('工作区路径：');
     if (!path) return;
     const p = typeof path === 'string' ? path : path[0];
-    await fetch('/api/workspace/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: p }) });
+    await fetch('/api/workspace/set', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: p}) });
     state.config = await fetch('/api/config/full').then(r => r.json());
     document.getElementById('modal-setup').style.display = 'none';
     await loadPapers();
   });
 
-  // Save button
   document.getElementById('btn-save').addEventListener('click', openSaveModal);
   document.getElementById('btn-save-cancel').addEventListener('click', () => {
     document.getElementById('modal-save').style.display = 'none';
@@ -121,10 +281,10 @@ async function openSettings() {
 async function saveSettings() {
   const ws = document.getElementById('cfg-workspace').value.trim();
   if (ws && ws !== state.config.workspace) {
-    await fetch('/api/workspace/set', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: ws }) });
+    await fetch('/api/workspace/set', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({path: ws}) });
   }
   await fetch('/api/config', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({
       api_base: document.getElementById('cfg-api-base').value.trim(),
       api_key: document.getElementById('cfg-api-key').value.trim(),
@@ -144,47 +304,32 @@ function openSaveModal() {
   const msgs = state.chatHistories[state.currentPaper] || [];
   const list = document.getElementById('save-msg-list');
   list.innerHTML = '';
-
-  // Summary messages first, then rest
-  const summaries = msgs.filter(m => m.is_summary);
-  const others = msgs.filter(m => !m.is_summary);
-
-  [...summaries, ...others].forEach(msg => {
+  [...msgs.filter(m => m.is_summary), ...msgs.filter(m => !m.is_summary)].forEach(msg => {
     const div = document.createElement('div');
     div.className = 'save-msg-item' + (msg.is_summary ? ' summary-item' : '');
     div.dataset.id = msg.id;
     const preview = msg.content.slice(0, 120).replace(/\n/g, ' ');
     const roleLabel = msg.role === 'user' ? '用户问' : (msg.is_summary ? '精读笔记' : 'AI 回答');
-    div.innerHTML = `
-      <input type="checkbox" ${msg.is_summary || msg.role === 'user' ? 'checked' : ''}>
-      <div>
-        <div class="msg-role">${roleLabel}</div>
-        <div class="msg-preview">${preview}</div>
-      </div>`;
+    div.innerHTML = `<input type="checkbox" ${msg.is_summary || msg.role === 'user' ? 'checked' : ''}><div><div class="msg-role">${roleLabel}</div><div class="msg-preview">${preview}</div></div>`;
     div.querySelector('input').addEventListener('change', e => e.stopPropagation());
     div.addEventListener('click', e => { if (e.target.tagName !== 'INPUT') div.querySelector('input').click(); });
     list.appendChild(div);
   });
-
   document.getElementById('modal-save').style.display = 'flex';
 }
 
 async function confirmSave() {
   const checked = [...document.querySelectorAll('#save-msg-list .save-msg-item')]
-    .filter(d => d.querySelector('input').checked)
-    .map(d => d.dataset.id);
+    .filter(d => d.querySelector('input').checked).map(d => d.dataset.id);
   if (!checked.length) return;
-
   const msgs = state.chatHistories[state.currentPaper] || [];
   const toSave = [...msgs.filter(m => m.is_summary && checked.includes(m.id)),
                   ...msgs.filter(m => !m.is_summary && checked.includes(m.id))];
-
   await fetch('/api/summary/save', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ paper_name: state.currentPaper, messages: toSave }),
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({paper_name: state.currentPaper, messages: toSave}),
   });
   document.getElementById('modal-save').style.display = 'none';
-  // Refresh KB list if visible
   if (document.querySelector('.tab.active[data-tab=kb]')) window.kbModule.loadList();
 }
 
@@ -205,6 +350,7 @@ function appendMessageDOM(role, content, isSummary = false) {
   bubble.className = 'bubble';
   if (role === 'assistant') {
     bubble.innerHTML = marked.parse(content);
+    renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
     const copyBtn = document.createElement('button');
     copyBtn.className = 'msg-copy';
     copyBtn.textContent = '复制';
@@ -230,34 +376,29 @@ function appendMessageDOM(role, content, isSummary = false) {
 
 async function streamChat(endpoint, payload, isSummary = false) {
   const bubble = appendMessageDOM('assistant', '', isSummary);
+  bubble.classList.add('loading-dots');
   let fullContent = '';
-
-  const resp = await fetch(endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-
+  const resp = await fetch(endpoint, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
-
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
     buf += decoder.decode(value, { stream: true });
-    const lines = buf.split('\n');
-    buf = lines.pop();
+    const lines = buf.split('\n'); buf = lines.pop();
     for (const line of lines) {
       if (!line.startsWith('data: ')) continue;
       const raw = line.slice(6);
       if (raw === '[DONE]') break;
       try {
         const data = JSON.parse(raw);
-        if (data.error) { bubble.textContent = '错误：' + data.error; return ''; }
+        if (data.error) { bubble.classList.remove('loading-dots'); bubble.textContent = '错误：' + data.error; return ''; }
         if (data.content) {
+          bubble.classList.remove('loading-dots');
           fullContent += data.content;
           bubble.innerHTML = marked.parse(fullContent);
+          renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
           document.getElementById('messages').scrollTop = 9999;
         }
       } catch {}
@@ -270,5 +411,28 @@ window.appState = state;
 window.renderChatHistory = renderChatHistory;
 window.appendMessageDOM = appendMessageDOM;
 window.streamChat = streamChat;
+
+function switchChatMode(mode) {
+  state.chatMode = mode;
+  document.querySelectorAll('.mode-tab').forEach(t => t.classList.toggle('active', t.dataset.mode === mode));
+  const isPaper = mode === 'paper';
+  document.getElementById('chat-paper-name').style.display = isPaper ? '' : 'none';
+  document.getElementById('paper-actions').style.display = isPaper ? '' : 'none';
+  document.getElementById('btn-cite').style.display = isPaper ? '' : 'none';
+  document.getElementById('citation-bubble').style.display = 'none';
+  document.getElementById('chat-input').disabled = false;
+  document.getElementById('btn-send').disabled = false;
+  if (isPaper) {
+    renderChatHistory();
+    if (!state.currentPaper) {
+      document.getElementById('chat-input').disabled = true;
+      document.getElementById('btn-send').disabled = true;
+    }
+  } else {
+    window.chatModule.renderKbHistory();
+  }
+}
+
+window.switchChatMode = switchChatMode;
 
 document.addEventListener('DOMContentLoaded', init);
