@@ -1,6 +1,8 @@
 import json
 import pathlib
 import threading
+import hashlib
+import uuid
 from datetime import datetime
 from flask import Flask, Response, jsonify, request, send_file, stream_with_context
 from openai import OpenAI
@@ -19,6 +21,75 @@ def workspace() -> pathlib.Path:
 
 def summaries_dir() -> pathlib.Path:
     return workspace() / 'summaries'
+
+
+def chat_history_dir() -> pathlib.Path:
+    return workspace() / 'chat_history'
+
+
+def chat_history_path(paper_name: str) -> pathlib.Path:
+    digest = hashlib.sha1(paper_name.encode('utf-8')).hexdigest()
+    return chat_history_dir() / f'{digest}.json'
+
+
+def now_iso() -> str:
+    return datetime.now().isoformat(timespec='seconds')
+
+
+def load_chat_history_file(paper_name: str) -> dict:
+    path = chat_history_path(paper_name)
+    if not path.exists():
+        return {'paper_name': paper_name, 'sessions': []}
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except Exception:
+        return {'paper_name': paper_name, 'sessions': []}
+    sessions = data.get('sessions', [])
+    if not isinstance(sessions, list):
+        sessions = []
+    return {'paper_name': data.get('paper_name') or paper_name, 'sessions': sessions}
+
+
+def save_chat_history_file(paper_name: str, data: dict) -> None:
+    chat_history_dir().mkdir(parents=True, exist_ok=True)
+    chat_history_path(paper_name).write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding='utf-8',
+    )
+
+
+def make_chat_session(title: str | None = None) -> dict:
+    created = now_iso()
+    return {
+        'id': uuid.uuid4().hex[:16],
+        'title': title or f'新对话 {datetime.now().strftime("%m-%d %H:%M")}',
+        'created_at': created,
+        'updated_at': created,
+        'messages': [],
+    }
+
+
+def infer_chat_title(messages: list[dict], fallback: str) -> str:
+    for msg in messages:
+        if msg.get('role') == 'user' and msg.get('content'):
+            title = ' '.join(str(msg['content']).split())
+            return title[:24] + ('...' if len(title) > 24 else '')
+    return fallback
+
+
+def move_chat_history(old_paper_name: str, new_paper_name: str) -> None:
+    old_path = chat_history_path(old_paper_name)
+    new_path = chat_history_path(new_paper_name)
+    if not old_path.exists() or new_path.exists():
+        return
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    old_path.rename(new_path)
+    try:
+        data = json.loads(new_path.read_text(encoding='utf-8'))
+        data['paper_name'] = new_paper_name
+        new_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    except Exception:
+        pass
 
 
 # ── static ──────────────────────────────────────────────────────────────────
@@ -50,7 +121,7 @@ def api_config_full():
 @app.route('/api/workspace/set', methods=['POST'])
 def api_workspace_set():
     path = pathlib.Path(request.json['path'])
-    for sub in ('PDFs', 'summaries', '.cache'):
+    for sub in ('PDFs', 'summaries', 'chat_history', '.cache'):
         (path / sub).mkdir(parents=True, exist_ok=True)
     cfg = config.load()
     cfg['workspace'] = str(path)
@@ -137,7 +208,11 @@ def api_file_rename():
     new_name = request.json['new']
     pdf_dir = workspace() / 'PDFs'
     old_path = pdf_dir / old
-    old_path.rename(old_path.parent / new_name)
+    new_path = old_path.parent / new_name
+    old_path.rename(new_path)
+    if new_path.is_file():
+        new_rel = str(new_path.relative_to(pdf_dir)).replace('\\', '/')
+        move_chat_history(old, new_rel)
     return jsonify({'ok': True})
 
 
@@ -155,7 +230,10 @@ def api_file_move():
     src = pdf_dir / request.json['src']
     dest_dir = pdf_dir / request.json['folder'] if request.json.get('folder') else pdf_dir
     dest_dir.mkdir(parents=True, exist_ok=True)
-    src.rename(dest_dir / src.name)
+    dest = dest_dir / src.name
+    src.rename(dest)
+    new_rel = str(dest.relative_to(pdf_dir)).replace('\\', '/')
+    move_chat_history(request.json['src'], new_rel)
     return jsonify({'ok': True})
 
 
@@ -190,6 +268,60 @@ def api_arxiv_download():
 
 
 # ── chat ─────────────────────────────────────────────────────────────────────
+
+@app.route('/api/chat/sessions', methods=['GET'])
+def api_chat_sessions():
+    paper_name = request.args.get('paper_name', '').strip()
+    if not paper_name:
+        return jsonify({'paper_name': '', 'sessions': []})
+    data = load_chat_history_file(paper_name)
+    if not data['sessions']:
+        session = make_chat_session()
+        data['sessions'].append(session)
+        save_chat_history_file(paper_name, data)
+    data['sessions'].sort(key=lambda s: s.get('updated_at', ''), reverse=True)
+    return jsonify(data)
+
+
+@app.route('/api/chat/sessions', methods=['POST'])
+def api_chat_session_create():
+    paper_name = request.json.get('paper_name', '').strip()
+    if not paper_name:
+        return jsonify({'error': 'paper_name required'}), 400
+    data = load_chat_history_file(paper_name)
+    session = make_chat_session()
+    data['sessions'].insert(0, session)
+    save_chat_history_file(paper_name, data)
+    return jsonify({'session': session})
+
+
+@app.route('/api/chat/sessions/<session_id>', methods=['PUT'])
+def api_chat_session_save(session_id):
+    paper_name = request.json.get('paper_name', '').strip()
+    if not paper_name:
+        return jsonify({'error': 'paper_name required'}), 400
+    messages = request.json.get('messages', [])
+    if not isinstance(messages, list):
+        return jsonify({'error': 'messages must be a list'}), 400
+
+    data = load_chat_history_file(paper_name)
+    session = next((s for s in data['sessions'] if s.get('id') == session_id), None)
+    if session is None:
+        session = make_chat_session()
+        session['id'] = session_id
+        data['sessions'].insert(0, session)
+
+    fallback_title = session.get('title') or f'新对话 {datetime.now().strftime("%m-%d %H:%M")}'
+    session['messages'] = messages
+    session['title'] = infer_chat_title(messages, fallback_title)
+    session['updated_at'] = now_iso()
+    if not session.get('created_at'):
+        session['created_at'] = session['updated_at']
+
+    data['sessions'].sort(key=lambda s: s.get('updated_at', ''), reverse=True)
+    save_chat_history_file(paper_name, data)
+    return jsonify({'session': session})
+
 
 @app.route('/api/chat', methods=['POST'])
 def api_chat():

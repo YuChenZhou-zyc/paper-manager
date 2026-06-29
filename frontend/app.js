@@ -2,6 +2,8 @@
 const state = {
   currentPaper: null,
   chatHistories: {},
+  chatSessions: {},
+  currentChatSessionId: null,
   kbHistory: [],
   config: {},
   chatMode: 'paper',
@@ -40,8 +42,22 @@ function initCtxMenu() {
     if (!newBase || newBase === baseName) return;
     const newName = _ctx.type === 'file' ? newBase + '.pdf' : newBase;
     await fetch('/api/file/rename', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({old: _ctx.path, new: newName}) });
-    if (state.currentPaper === _ctx.path) state.currentPaper = null;
-    await loadPapers();
+    const wasOpen = _ctx.type === 'file' && state.currentPaper === _ctx.path;
+    if (wasOpen) {
+      const parts = _ctx.path.split('/');
+      parts[parts.length - 1] = newName;
+      const newPath = parts.join('/');
+      if (state.chatHistories[_ctx.path]) {
+        state.chatHistories[newPath] = state.chatHistories[_ctx.path];
+        delete state.chatHistories[_ctx.path];
+      }
+      state.currentPaper = null;
+      await loadPapers();
+      selectPaper(newPath);
+    } else {
+      if (state.currentPaper === _ctx.path) state.currentPaper = null;
+      await loadPapers();
+    }
   });
 
   document.getElementById('ctx-delete').addEventListener('click', async () => {
@@ -152,6 +168,7 @@ async function selectPaper(name) {
   document.getElementById('btn-save').disabled = false;
   document.getElementById('btn-send').disabled = false;
   document.getElementById('chat-input').disabled = false;
+  await window.chatModule?.loadPaperChatSessions?.(name);
   renderChatHistory();
   window.pdfViewer.loadPaper(name);
 }
@@ -339,24 +356,55 @@ function renderChatHistory() {
   const msgs = state.chatHistories[state.currentPaper] || [];
   const container = document.getElementById('messages');
   container.innerHTML = '';
-  msgs.forEach(m => appendMessageDOM(m.role, m.content, m.is_summary));
+  msgs.forEach(m => appendMessageDOM(m.role, m.content, {
+    isSummary: m.is_summary,
+    id: m.id,
+    onRegenerate: m.role === 'assistant' ? () => window.chatModule?.regeneratePaperMessage?.(m.id) : null,
+    autoScroll: false,
+  }));
+  scrollMessagesToBottom();
 }
 
-function appendMessageDOM(role, content, isSummary = false) {
+function scrollMessagesToBottom() {
+  const container = document.getElementById('messages');
+  container.scrollTop = container.scrollHeight;
+}
+
+function appendMessageDOM(role, content, options = {}) {
+  if (typeof options === 'boolean') options = { isSummary: options };
+  const {
+    isSummary = false,
+    id = null,
+    onRegenerate = null,
+    autoScroll = true,
+  } = options;
   const container = document.getElementById('messages');
   const div = document.createElement('div');
   div.className = `msg ${role}`;
+  if (id) div.dataset.id = id;
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
+  bubble.dataset.rawContent = content || '';
   if (role === 'assistant') {
     bubble.innerHTML = marked.parse(content);
     renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
+    const actions = document.createElement('div');
+    actions.className = 'msg-actions';
     const copyBtn = document.createElement('button');
     copyBtn.className = 'msg-copy';
     copyBtn.textContent = '复制';
-    copyBtn.addEventListener('click', () => navigator.clipboard.writeText(content));
+    copyBtn.addEventListener('click', () => navigator.clipboard.writeText(bubble.dataset.rawContent || bubble.innerText || content));
+    actions.appendChild(copyBtn);
+    if (onRegenerate) {
+      const regenBtn = document.createElement('button');
+      regenBtn.className = 'msg-regenerate';
+      regenBtn.type = 'button';
+      regenBtn.textContent = '重新回答';
+      regenBtn.addEventListener('click', onRegenerate);
+      actions.appendChild(regenBtn);
+    }
     div.appendChild(bubble);
-    div.appendChild(copyBtn);
+    div.appendChild(actions);
   } else {
     bubble.textContent = content;
     div.appendChild(bubble);
@@ -368,49 +416,77 @@ function appendMessageDOM(role, content, isSummary = false) {
     div.insertBefore(label, div.firstChild);
   }
   container.appendChild(div);
-  container.scrollTop = container.scrollHeight;
+  if (autoScroll) scrollMessagesToBottom();
   return bubble;
 }
 
 // ── Streaming helper ─────────────────────────────────────────────────────────
 
-async function streamChat(endpoint, payload, isSummary = false) {
-  const bubble = appendMessageDOM('assistant', '', isSummary);
+async function streamChat(endpoint, payload, isSummary = false, options = {}) {
+  const bubble = appendMessageDOM('assistant', '', {
+    isSummary,
+    id: options.messageId,
+    onRegenerate: options.onRegenerate,
+    autoScroll: options.autoScroll ?? false,
+  });
   bubble.classList.add('loading-dots');
   let fullContent = '';
-  const resp = await fetch(endpoint, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const lines = buf.split('\n'); buf = lines.pop();
-    for (const line of lines) {
-      if (!line.startsWith('data: ')) continue;
-      const raw = line.slice(6);
-      if (raw === '[DONE]') break;
-      try {
-        const data = JSON.parse(raw);
-        if (data.error) { bubble.classList.remove('loading-dots'); bubble.textContent = '错误：' + data.error; return ''; }
-        if (data.content) {
-          bubble.classList.remove('loading-dots');
-          fullContent += data.content;
-          bubble.innerHTML = marked.parse(fullContent);
-          renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
-          document.getElementById('messages').scrollTop = 9999;
-        }
-      } catch {}
+  try {
+    const resp = await fetch(endpoint, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const lines = buf.split('\n'); buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith('data: ')) continue;
+        const raw = line.slice(6);
+        if (raw === '[DONE]') break;
+        try {
+          const data = JSON.parse(raw);
+          if (data.error) {
+            const errorText = '错误：' + data.error;
+            bubble.classList.remove('loading-dots');
+            bubble.textContent = errorText;
+            return { content: fullContent, error: errorText };
+          }
+          if (data.content) {
+            bubble.classList.remove('loading-dots');
+            fullContent += data.content;
+            bubble.dataset.rawContent = fullContent;
+            bubble.innerHTML = marked.parse(fullContent);
+            renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
+          }
+        } catch {}
+      }
     }
+  } catch (err) {
+    const errorText = '错误：' + (err?.message || err);
+    bubble.classList.remove('loading-dots');
+    if (fullContent) {
+      const errLine = document.createElement('p');
+      errLine.className = 'stream-error';
+      errLine.textContent = errorText;
+      bubble.appendChild(errLine);
+    } else {
+      bubble.textContent = errorText;
+    }
+    return { content: fullContent, error: errorText };
+  } finally {
+    bubble.classList.remove('loading-dots');
   }
-  return fullContent;
+  return { content: fullContent, error: null };
 }
 
 window.appState = state;
 window.renderChatHistory = renderChatHistory;
 window.appendMessageDOM = appendMessageDOM;
 window.streamChat = streamChat;
+window.scrollMessagesToBottom = scrollMessagesToBottom;
 
 function switchChatMode(mode) {
   state.chatMode = mode;
@@ -418,6 +494,7 @@ function switchChatMode(mode) {
   const isPaper = mode === 'paper';
   document.getElementById('chat-paper-name').style.display = isPaper ? '' : 'none';
   document.getElementById('paper-actions').style.display = isPaper ? '' : 'none';
+  document.getElementById('chat-session-row').style.display = isPaper ? '' : 'none';
   document.getElementById('btn-cite').style.display = isPaper ? '' : 'none';
   document.getElementById('citation-bubble').style.display = 'none';
   document.getElementById('chat-input').disabled = false;
