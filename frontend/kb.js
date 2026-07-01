@@ -3,6 +3,15 @@
 const kbModule = (() => {
   const KATEX_OPTS = { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false };
 
+  function renderKbMarkdown(element, text) {
+    if (typeof window.renderMarkdownContent === 'function') {
+      window.renderMarkdownContent(element, text);
+      return;
+    }
+    element.innerHTML = marked.parse(text);
+    renderMathInElement(element, KATEX_OPTS);
+  }
+
   async function loadList() {
     const files = await fetch('/api/kb').then(r => r.json());
     const list = document.getElementById('kb-list');
@@ -22,8 +31,7 @@ const kbModule = (() => {
     document.getElementById('kb-search-results').innerHTML = '';
     const text = await fetch(`/api/kb/${encodeURIComponent(name)}`).then(r => r.text());
     const el = document.getElementById('kb-content');
-    el.innerHTML = marked.parse(text);
-    renderMathInElement(el, KATEX_OPTS);
+    renderKbMarkdown(el, text);
   }
 
   async function search() {

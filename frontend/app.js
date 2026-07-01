@@ -370,6 +370,71 @@ function scrollMessagesToBottom() {
   container.scrollTop = container.scrollHeight;
 }
 
+const mathDelimiters = [
+  {left:'$$',right:'$$',display:true},
+  {left:'$',right:'$',display:false},
+  {left:'\\(',right:'\\)',display:false},
+  {left:'\\[',right:'\\]',display:true},
+];
+
+function looksLikeLatex(text) {
+  return /\\[a-zA-Z]+|[_^{}=<>]/.test(text);
+}
+
+function normalizeParenthesizedMath(content) {
+  let output = '';
+  let i = 0;
+  while (i < content.length) {
+    if (content[i] !== '(' || (i > 0 && content[i - 1] === '\\')) {
+      output += content[i++];
+      continue;
+    }
+
+    let depth = 1;
+    let j = i + 1;
+    while (j < content.length && depth > 0) {
+      if (content[j] === '(' && content[j - 1] !== '\\') depth++;
+      else if (content[j] === ')' && content[j - 1] !== '\\') depth--;
+      j++;
+    }
+    if (depth !== 0) {
+      output += content[i++];
+      continue;
+    }
+
+    const body = content.slice(i + 1, j - 1).trim();
+    const before = i === 0 ? '' : content[i - 1];
+    const after = j >= content.length ? '' : content[j];
+    const boundaryBefore = !before || /[\s\uFF0C\u3002\uFF1B\uFF1A\u3001,.!?;:\[{\n]/.test(before);
+    const boundaryAfter = !after || /[\s\uFF0C\u3002\uFF1B\uFF1A\u3001,.!?;:\]}\n]/.test(after);
+    const shouldConvert = body && body.length <= 500 && boundaryBefore && boundaryAfter && looksLikeLatex(body);
+
+    output += shouldConvert ? `$${body}$` : content.slice(i, j);
+    i = j;
+  }
+  return output;
+}
+
+function normalizeMarkdownMath(content) {
+  if (!content) return '';
+  return normalizeParenthesizedMath(content)
+    .replace(/(^|\n)([ \t]*)\[\s*([\s\S]*?\\[a-zA-Z]+[\s\S]*?)\s*\](?=\s*(?:\n|$))/g, (match, prefix, indent, body) => {
+      const formula = body.trim();
+      return looksLikeLatex(formula) ? `${prefix}${indent}$$\n${formula}\n$$` : match;
+    })
+    .replace(/(^|[^!\\])\[\s*([^\[\]\n]*\\[a-zA-Z]+[^\[\]\n]*)\s*\]/g, (match, prefix, body) => {
+      const formula = body.trim();
+      return looksLikeLatex(formula) ? `${prefix}$${formula}$` : match;
+    });
+}
+
+function renderMarkdownContent(element, content) {
+  element.innerHTML = marked.parse(normalizeMarkdownMath(content));
+  renderMathInElement(element, { delimiters: mathDelimiters, throwOnError: false });
+}
+
+window.renderMarkdownContent = renderMarkdownContent;
+
 function appendMessageDOM(role, content, options = {}) {
   if (typeof options === 'boolean') options = { isSummary: options };
   const {
@@ -386,8 +451,7 @@ function appendMessageDOM(role, content, options = {}) {
   bubble.className = 'bubble';
   bubble.dataset.rawContent = content || '';
   if (role === 'assistant') {
-    bubble.innerHTML = marked.parse(content);
-    renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
+    renderMarkdownContent(bubble, content);
     const actions = document.createElement('div');
     actions.className = 'msg-actions';
     const copyBtn = document.createElement('button');
@@ -458,8 +522,7 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
             bubble.classList.remove('loading-dots');
             fullContent += data.content;
             bubble.dataset.rawContent = fullContent;
-            bubble.innerHTML = marked.parse(fullContent);
-            renderMathInElement(bubble, { delimiters: [{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false},{left:'\\[',right:'\\]',display:true}], throwOnError: false });
+            renderMarkdownContent(bubble, fullContent);
           }
         } catch {}
       }
