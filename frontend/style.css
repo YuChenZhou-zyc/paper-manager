@@ -93,8 +93,12 @@ html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', system-ui,
 #kb-body { flex: 1; display: grid; grid-template-columns: 220px 1fr; overflow: hidden; }
 #kb-list-col { border-right: 1px solid var(--border); overflow-y: auto; }
 #kb-list { list-style: none; padding: 6px; }
-#kb-list li { padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--text2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#kb-list li { padding: 8px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; }
 #kb-list li:hover, #kb-list li.active { background: #eef0ff; color: var(--primary); }
+.kb-item-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kb-delete { display: none; padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg); color: var(--text2); cursor: pointer; font-size: 11px; flex-shrink: 0; }
+#kb-list li:hover .kb-delete { display: inline-block; }
+.kb-delete:hover { background: #fee2e2; border-color: #fecaca; color: #b42318; }
 #kb-search-results { padding: 8px; }
 .kb-result { padding: 8px; border-radius: 6px; background: var(--bg); margin-bottom: 6px; cursor: pointer; }
 .kb-result strong { color: var(--primary); font-size: 12px; }
@@ -157,9 +161,11 @@ html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', system-ui,
 .save-msg-item { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
 .save-msg-item:hover { background: var(--bg); }
 .save-msg-item.summary-item { border-color: var(--primary); background: #f0f3ff; }
+.save-msg-item.saved-item { border-color: #a7c7ff; }
 .save-msg-item input[type=checkbox] { margin-top: 2px; flex-shrink: 0; }
 .save-msg-item .msg-preview { font-size: 12px; color: var(--text2); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .save-msg-item .msg-role { font-size: 11px; font-weight: 600; color: var(--primary); margin-bottom: 2px; }
+.save-msg-empty { padding: 12px; color: var(--text2); font-size: 12px; text-align: center; }
 
 /* ── Markdown content (bubble + kb) ─────────────────────── */
 .bubble h1, #kb-content h1 { font-size: 1.5em; font-weight: 700; border-bottom: 1px solid var(--border); padding-bottom: .3em; margin: .8em 0 .4em; }

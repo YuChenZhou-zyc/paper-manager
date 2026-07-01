@@ -23,6 +23,97 @@ def summaries_dir() -> pathlib.Path:
     return workspace() / 'summaries'
 
 
+SUMMARY_RECORD_START = '<!-- paperapp-summary-record '
+SUMMARY_RECORD_END = '<!-- /paperapp-summary-record -->'
+LEGACY_SUMMARY_ID = '__legacy_summary__'
+
+
+def summary_path(paper_name: str) -> pathlib.Path:
+    return summaries_dir() / f'{pathlib.Path(paper_name).stem}.md'
+
+
+def normalize_summary_message(msg: dict) -> dict:
+    content = str(msg.get('content') or '')
+    role = msg.get('role') or 'assistant'
+    msg_id = msg.get('id') or hashlib.sha1(f'{role}\n{content}'.encode('utf-8')).hexdigest()[:16]
+    return {
+        'id': str(msg_id),
+        'role': role,
+        'content': content,
+        'is_summary': bool(msg.get('is_summary')),
+        'is_error': bool(msg.get('is_error')),
+        'legacy': bool(msg.get('legacy')),
+    }
+
+
+def parse_summary_records(md_path: pathlib.Path) -> list[dict]:
+    if not md_path.exists():
+        return []
+    text = md_path.read_text(encoding='utf-8')
+    records: list[dict] = []
+    legacy_parts: list[str] = []
+    pos = 0
+
+    while True:
+        start = text.find(SUMMARY_RECORD_START, pos)
+        if start < 0:
+            legacy_parts.append(text[pos:])
+            break
+        legacy_parts.append(text[pos:start])
+        meta_end = text.find('-->', start)
+        end = text.find(SUMMARY_RECORD_END, meta_end)
+        if meta_end < 0 or end < 0:
+            legacy_parts.append(text[start:])
+            break
+        meta_raw = text[start + len(SUMMARY_RECORD_START):meta_end].strip()
+        content = text[meta_end + 3:end].strip()
+        try:
+            meta = json.loads(meta_raw)
+        except Exception:
+            meta = {}
+        record = normalize_summary_message({**meta, 'content': content})
+        record['saved'] = True
+        records.append(record)
+        pos = end + len(SUMMARY_RECORD_END)
+
+    legacy = ''.join(legacy_parts).strip()
+    if legacy:
+        records.insert(0, {
+            'id': LEGACY_SUMMARY_ID,
+            'role': 'legacy',
+            'content': legacy,
+            'is_summary': False,
+            'is_error': False,
+            'legacy': True,
+            'saved': True,
+        })
+    return records
+
+
+def build_summary_markdown(messages: list[dict]) -> str:
+    normalized = [normalize_summary_message(m) for m in messages if str(m.get('content') or '').strip()]
+    if not normalized:
+        return ''
+    lines = []
+    for msg in normalized:
+        if msg.get('legacy') and msg['id'] == LEGACY_SUMMARY_ID:
+            lines.append(msg['content'].strip())
+            lines.append('\n\n')
+            continue
+        meta = {
+            'id': msg['id'],
+            'role': msg['role'],
+            'is_summary': msg['is_summary'],
+            'is_error': msg['is_error'],
+        }
+        role_label = '精读笔记' if msg['is_summary'] else ('问' if msg['role'] == 'user' else '答')
+        lines.append(f'{SUMMARY_RECORD_START}{json.dumps(meta, ensure_ascii=False)} -->\n')
+        lines.append(f'### {role_label}\n\n')
+        lines.append(msg['content'].strip())
+        lines.append(f'\n{SUMMARY_RECORD_END}\n\n')
+    return ''.join(lines).strip() + '\n'
+
+
 def chat_history_dir() -> pathlib.Path:
     return workspace() / 'chat_history'
 
@@ -364,11 +455,35 @@ def api_chat():
 
 # ── summary save ──────────────────────────────────────────────────────────────
 
+@app.route('/api/summary/records')
+def api_summary_records():
+    paper_name = request.args.get('paper_name', '').strip()
+    if not paper_name:
+        return jsonify({'paper_name': '', 'records': []})
+    md_path = summary_path(paper_name)
+    return jsonify({'paper_name': paper_name, 'records': parse_summary_records(md_path)})
+
+
 @app.route('/api/summary/save', methods=['POST'])
 def api_summary_save():
     data = request.json
     paper_name = data['paper_name']          # "attention.pdf"
     messages = data['messages']              # [{role, content, is_summary?}]
+
+    summaries_dir().mkdir(parents=True, exist_ok=True)
+    md_path = summary_path(paper_name)
+    content = build_summary_markdown(messages)
+
+    if content:
+        md_path.write_text(content, encoding='utf-8')
+    elif md_path.exists():
+        md_path.unlink()
+
+    return jsonify({
+        'ok': True,
+        'file': f'{pathlib.Path(paper_name).stem}.md',
+        'records': parse_summary_records(md_path),
+    })
 
     stem = pathlib.Path(paper_name).stem
     md_path = summaries_dir() / f'{stem}.md'
@@ -410,9 +525,13 @@ def api_kb():
     return jsonify([{'name': f.name, 'mtime': f.stat().st_mtime} for f in files])
 
 
-@app.route('/api/kb/<path:name>')
+@app.route('/api/kb/<path:name>', methods=['GET', 'DELETE'])
 def api_kb_file(name):
     path = summaries_dir() / name
+    if request.method == 'DELETE':
+        if path.exists():
+            path.unlink()
+        return jsonify({'ok': True})
     return path.read_text(encoding='utf-8'), 200, {'Content-Type': 'text/plain; charset=utf-8'}
 
 

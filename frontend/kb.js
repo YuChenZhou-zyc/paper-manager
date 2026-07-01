@@ -18,9 +18,24 @@ const kbModule = (() => {
     list.innerHTML = '';
     files.forEach(f => {
       const li = document.createElement('li');
-      li.textContent = f.name.replace('.md', '');
+      const title = document.createElement('span');
+      title.className = 'kb-item-title';
+      title.textContent = f.name.replace('.md', '');
+      const del = document.createElement('button');
+      del.className = 'kb-delete';
+      del.type = 'button';
+      del.textContent = '删除';
+      del.addEventListener('click', async e => {
+        e.stopPropagation();
+        if (!confirm(`删除知识库记录 "${f.name}"？`)) return;
+        await fetch(`/api/kb/${encodeURIComponent(f.name)}`, { method: 'DELETE' });
+        document.getElementById('kb-content').innerHTML = '';
+        document.getElementById('kb-search-results').innerHTML = '';
+        await loadList();
+      });
       li.title = f.name;
       li.addEventListener('click', () => loadFile(f.name, li));
+      li.append(title, del);
       list.appendChild(li);
     });
   }

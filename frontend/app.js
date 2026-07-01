@@ -12,6 +12,7 @@ const state = {
 // ── Context menu ────────────────────────────────────────────────────────────
 
 let _ctx = null;
+let _saveModalRecords = [];
 
 function initCtxMenu() {
   const menu = document.getElementById('ctx-menu');
@@ -316,10 +317,49 @@ async function saveSettings() {
 
 // ── Save dialog ──────────────────────────────────────────────────────────────
 
-function openSaveModal() {
+function getSaveRecordRoleLabel(msg) {
+  if (msg.legacy) return '旧版保存内容';
+  if (msg.role === 'user') return '用户问';
+  return msg.is_summary ? '精读笔记' : 'AI 回答';
+}
+
+function makeSaveMsgItem(msg) {
+  const div = document.createElement('div');
+  div.className = 'save-msg-item' + (msg.is_summary ? ' summary-item' : '') + (msg.saved ? ' saved-item' : '');
+  div.dataset.id = msg.id;
+  const preview = (msg.content || '').slice(0, 160).replace(/\n/g, ' ');
+  const statusLabel = msg.saved ? '已保存' : '待保存';
+  div.innerHTML = `<input type="checkbox" ${msg.checked ? 'checked' : ''}><div><div class="msg-role">${getSaveRecordRoleLabel(msg)} · ${statusLabel}</div><div class="msg-preview">${preview}</div></div>`;
+  div.querySelector('input').addEventListener('change', e => e.stopPropagation());
+  div.addEventListener('click', e => { if (e.target.tagName !== 'INPUT') div.querySelector('input').click(); });
+  return div;
+}
+
+async function openSaveModal() {
   if (!state.currentPaper) return;
   const msgs = state.chatHistories[state.currentPaper] || [];
   const list = document.getElementById('save-msg-list');
+  list.innerHTML = '<div class="save-msg-empty">正在读取已保存记录...</div>';
+  document.getElementById('modal-save').style.display = 'flex';
+  const saved = await fetch(`/api/summary/records?paper_name=${encodeURIComponent(state.currentPaper)}`)
+    .then(r => r.json())
+    .then(data => data.records || [])
+    .catch(() => []);
+  const savedIds = new Set(saved.map(m => m.id));
+  const current = [...msgs.filter(m => m.is_summary), ...msgs.filter(m => !m.is_summary)]
+    .filter(m => m.content && !savedIds.has(m.id))
+    .map(m => ({...m, saved: false, checked: Boolean(m.is_summary || m.role === 'user')}));
+  _saveModalRecords = [
+    ...saved.map(m => ({...m, saved: true, checked: true})),
+    ...current,
+  ];
+  list.innerHTML = '';
+  if (!_saveModalRecords.length) {
+    list.innerHTML = '<div class="save-msg-empty">当前没有可保存的聊天记录</div>';
+    return;
+  }
+  _saveModalRecords.forEach(msg => list.appendChild(makeSaveMsgItem(msg)));
+  return;
   list.innerHTML = '';
   [...msgs.filter(m => m.is_summary), ...msgs.filter(m => !m.is_summary)].forEach(msg => {
     const div = document.createElement('div');
@@ -338,6 +378,14 @@ function openSaveModal() {
 async function confirmSave() {
   const checked = [...document.querySelectorAll('#save-msg-list .save-msg-item')]
     .filter(d => d.querySelector('input').checked).map(d => d.dataset.id);
+  const selectedRecords = _saveModalRecords.filter(m => checked.includes(m.id));
+  await fetch('/api/summary/save', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({paper_name: state.currentPaper, messages: selectedRecords}),
+  });
+  document.getElementById('modal-save').style.display = 'none';
+  if (document.querySelector('.tab.active[data-tab=kb]')) window.kbModule.loadList();
+  return;
   if (!checked.length) return;
   const msgs = state.chatHistories[state.currentPaper] || [];
   const toSave = [...msgs.filter(m => m.is_summary && checked.includes(m.id)),
