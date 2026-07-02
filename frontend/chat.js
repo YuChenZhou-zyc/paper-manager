@@ -14,10 +14,27 @@ function getHistory() {
   return window.appState.chatHistories[p];
 }
 
-function getCurrentPaperSession() {
-  const paper = window.appState.currentPaper;
+function getPaperHistory(paper, sessionId = null) {
+  if (!paper) return [];
   const sessions = window.appState.chatSessions[paper] || [];
-  return sessions.find(s => s.id === window.appState.currentChatSessionId) || null;
+  const targetSessionId = sessionId || window.appState.activeChatSessionByPaper[paper] || window.appState.currentChatSessionId;
+  const session = sessions.find(s => s.id === targetSessionId) || sessions[0] || null;
+  if (session) {
+    window.appState.chatHistories[paper] = session.messages;
+    return session.messages;
+  }
+  if (!window.appState.chatHistories[paper]) window.appState.chatHistories[paper] = [];
+  return window.appState.chatHistories[paper];
+}
+
+function getPaperSession(paper, sessionId = null) {
+  const sessions = window.appState.chatSessions[paper] || [];
+  const targetSessionId = sessionId || window.appState.activeChatSessionByPaper[paper] || window.appState.currentChatSessionId;
+  return sessions.find(s => s.id === targetSessionId) || sessions[0] || null;
+}
+
+function getCurrentPaperSession() {
+  return getPaperSession(window.appState.currentPaper);
 }
 
 function normalizeSession(session) {
@@ -43,20 +60,29 @@ function renderPaperSessionList() {
   newBtn.disabled = !paper;
 }
 
-function setActivePaperSession(sessionId) {
-  const paper = window.appState.currentPaper;
+function setActivePaperSession(sessionId, paper = window.appState.currentPaper) {
   const sessions = window.appState.chatSessions[paper] || [];
   const session = sessions.find(s => s.id === sessionId) || sessions[0] || null;
-  window.appState.currentChatSessionId = session?.id || null;
-  window.appState.chatHistories[paper] = session ? session.messages : [];
-  renderPaperSessionList();
+  const activeId = session?.id || null;
+  window.appState.activeChatSessionByPaper[paper] = activeId;
+  if (paper === window.appState.currentPaper) {
+    window.appState.currentChatSessionId = activeId;
+    window.appState.chatHistories[paper] = session ? session.messages : [];
+    renderPaperSessionList();
+  }
 }
 
 async function loadPaperChatSessions(paper) {
+  const existing = window.appState.chatSessions[paper] || [];
+  const hasPending = existing.some(session => (session.messages || []).some(m => m.is_pending));
+  if (hasPending) {
+    setActivePaperSession(window.appState.activeChatSessionByPaper[paper] || existing[0]?.id || null, paper);
+    return;
+  }
   const res = await fetch(`/api/chat/sessions?paper_name=${encodeURIComponent(paper)}`).then(r => r.json());
   const sessions = (res.sessions || []).map(normalizeSession);
   window.appState.chatSessions[paper] = sessions;
-  setActivePaperSession(sessions[0]?.id || null);
+  setActivePaperSession(window.appState.activeChatSessionByPaper[paper] || sessions[0]?.id || null, paper);
 }
 
 async function createPaperChatSession() {
@@ -73,9 +99,8 @@ async function createPaperChatSession() {
   window.renderChatHistory();
 }
 
-async function saveCurrentPaperChatSession() {
-  const paper = window.appState.currentPaper;
-  const session = getCurrentPaperSession();
+async function saveCurrentPaperChatSession(paper = window.appState.currentPaper, sessionId = null) {
+  const session = getPaperSession(paper, sessionId);
   if (!paper || !session) return;
   const res = await fetch(`/api/chat/sessions/${encodeURIComponent(session.id)}`, {
     method: 'PUT',
@@ -88,12 +113,12 @@ async function saveCurrentPaperChatSession() {
   session.updated_at = res.session.updated_at || session.updated_at;
   const sessions = window.appState.chatSessions[paper] || [];
   sessions.sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
-  renderPaperSessionList();
+  if (paper === window.appState.currentPaper) renderPaperSessionList();
 }
 
-function addToHistory(role, content, isSummary = false) {
+function addToHistory(role, content, isSummary = false, paper = window.appState.currentPaper, sessionId = null) {
   const msg = { role, content, is_summary: isSummary, id: genId() };
-  getHistory().push(msg);
+  getPaperHistory(paper, sessionId).push(msg);
   return msg;
 }
 
@@ -103,12 +128,25 @@ function toApiMessages(history) {
     .map(m => ({ role: m.role, content: m.content }));
 }
 
-function setChatBusy(disabled) {
+function setChatBusy(disabled, paper = window.appState.currentPaper, mode = window.appState.chatMode) {
+  if (mode === 'kb') {
+    window.appState.chatBusy.kb = disabled;
+  } else if (paper) {
+    window.appState.chatBusy.paper[paper] = disabled;
+  }
+  refreshChatBusyUI();
+}
+
+function refreshChatBusyUI() {
   const btn = document.getElementById('btn-send');
   const sumBtn = document.getElementById('btn-summarize');
-  btn.disabled = disabled;
-  if (sumBtn) sumBtn.disabled = disabled;
-  document.querySelectorAll('.msg-regenerate').forEach(btn => { btn.disabled = disabled; });
+  const isKb = window.appState.chatMode === 'kb';
+  const paper = window.appState.currentPaper;
+  const busy = isKb ? Boolean(window.appState.chatBusy.kb) : Boolean(paper && window.appState.chatBusy.paper[paper]);
+  btn.disabled = busy || (!isKb && !paper);
+  if (sumBtn) sumBtn.disabled = busy || !paper;
+  if (sumBtn) sumBtn.classList.toggle('btn-loading', Boolean(!isKb && busy));
+  document.querySelectorAll('.msg-regenerate').forEach(btn => { btn.disabled = busy; });
 }
 
 function getCitation() {
@@ -142,7 +180,7 @@ async function sendKbMessage(text) {
   kb.push(assistantMsg);
 
   let result = { content: '', error: '' };
-  setChatBusy(true);
+  setChatBusy(true, null, 'kb');
   try {
     result = await window.streamChat('/api/kb/chat', {
       messages: apiMessages,
@@ -151,7 +189,7 @@ async function sendKbMessage(text) {
       onRegenerate: () => regenerateKbMessage(assistantMsg.id),
     });
   } finally {
-    setChatBusy(false);
+    setChatBusy(false, null, 'kb');
   }
   assistantMsg.is_error = Boolean(result.error);
   assistantMsg.content = result.content || result.error || '';
@@ -160,6 +198,8 @@ async function sendKbMessage(text) {
 async function sendMessage(content, isSummary = false) {
   const paper = window.appState.currentPaper;
   if (!paper) return;
+  const session = getCurrentPaperSession();
+  const sessionId = session?.id || null;
 
   let fullContent = content;
   const citation = getCitation();
@@ -168,40 +208,61 @@ async function sendMessage(content, isSummary = false) {
     clearCitation();
   }
 
-  setChatBusy(true);
+  setChatBusy(true, paper, 'paper');
 
-  addToHistory('user', fullContent);
+  const userMsg = addToHistory('user', fullContent, false, paper, sessionId);
+  if (isSummary) userMsg.is_summary_prompt = true;
   window.appendMessageDOM('user', fullContent);
-  await saveCurrentPaperChatSession();
+  await saveCurrentPaperChatSession(paper, sessionId);
 
-  const history = getHistory();
+  const history = getPaperHistory(paper, sessionId);
   const isFirst = history.filter(m => m.role === 'user').length === 1;
-  const apiMessages = toApiMessages(history);
-  const assistantMsg = addToHistory('assistant', '', isSummary);
+  const apiMessages = isSummary ? [{ role: 'user', content: fullContent }] : toApiMessages(history);
+  const assistantMsg = addToHistory('assistant', '', isSummary, paper, sessionId);
+  assistantMsg.is_pending = true;
 
   let result = { content: '', error: '' };
   try {
     result = await window.streamChat('/api/chat', {
       paper_name: paper,
       messages: apiMessages,
-      include_paper: isFirst,
+      include_paper: isSummary || isFirst,
     }, isSummary, {
       messageId: assistantMsg.id,
       onRegenerate: () => regeneratePaperMessage(assistantMsg.id),
+      render: window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId && window.appState.chatMode === 'paper',
+      onContent: currentContent => {
+        assistantMsg.content = currentContent;
+        if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
+          window.updateMessageDOM?.(assistantMsg.id, currentContent, { pending: true });
+        }
+      },
+      onError: errorText => {
+        assistantMsg.is_error = true;
+        assistantMsg.content = assistantMsg.content || errorText;
+        if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
+          window.updateMessageDOM?.(assistantMsg.id, assistantMsg.content, { pending: false, error: errorText });
+        }
+      },
     });
   } finally {
-    setChatBusy(false);
+    setChatBusy(false, paper, 'paper');
   }
 
   assistantMsg.is_error = Boolean(result.error);
   assistantMsg.content = result.content || result.error || '';
-  await saveCurrentPaperChatSession();
+  assistantMsg.is_pending = false;
+  if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
+    window.updateMessageDOM?.(assistantMsg.id, assistantMsg.content, { pending: false, error: result.error });
+  }
+  await saveCurrentPaperChatSession(paper, sessionId);
 }
 
 async function regeneratePaperMessage(messageId) {
   const paper = window.appState.currentPaper;
   if (!paper) return;
-  const history = getHistory();
+  const sessionId = window.appState.currentChatSessionId;
+  const history = getPaperHistory(paper, sessionId);
   const idx = history.findIndex(m => m.id === messageId && m.role === 'assistant');
   if (idx < 0) return;
   const oldMsg = history[idx];
@@ -210,27 +271,50 @@ async function regeneratePaperMessage(messageId) {
 
   history.splice(idx);
   window.renderChatHistory();
-  await saveCurrentPaperChatSession();
+  await saveCurrentPaperChatSession(paper, sessionId);
 
-  const assistantMsg = addToHistory('assistant', '', oldMsg.is_summary);
+  const assistantMsg = addToHistory('assistant', '', oldMsg.is_summary, paper, sessionId);
+  assistantMsg.is_pending = true;
   const isFirst = requestHistory.filter(m => m.role === 'user').length === 1;
+  const summaryPrompt = oldMsg.is_summary ? [...requestHistory].reverse().find(m => m.role === 'user') : null;
+  const apiMessages = oldMsg.is_summary && summaryPrompt
+    ? [{ role: 'user', content: summaryPrompt.content }]
+    : toApiMessages(requestHistory);
   let result = { content: '', error: '' };
-  setChatBusy(true);
+  setChatBusy(true, paper, 'paper');
   try {
     result = await window.streamChat('/api/chat', {
       paper_name: paper,
-      messages: toApiMessages(requestHistory),
-      include_paper: isFirst,
+      messages: apiMessages,
+      include_paper: oldMsg.is_summary || isFirst,
     }, oldMsg.is_summary, {
       messageId: assistantMsg.id,
       onRegenerate: () => regeneratePaperMessage(assistantMsg.id),
+      render: window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId && window.appState.chatMode === 'paper',
+      onContent: currentContent => {
+        assistantMsg.content = currentContent;
+        if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
+          window.updateMessageDOM?.(assistantMsg.id, currentContent, { pending: true });
+        }
+      },
+      onError: errorText => {
+        assistantMsg.is_error = true;
+        assistantMsg.content = assistantMsg.content || errorText;
+        if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
+          window.updateMessageDOM?.(assistantMsg.id, assistantMsg.content, { pending: false, error: errorText });
+        }
+      },
     });
   } finally {
-    setChatBusy(false);
+    setChatBusy(false, paper, 'paper');
   }
   assistantMsg.is_error = Boolean(result.error);
   assistantMsg.content = result.content || result.error || '';
-  await saveCurrentPaperChatSession();
+  assistantMsg.is_pending = false;
+  if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
+    window.updateMessageDOM?.(assistantMsg.id, assistantMsg.content, { pending: false, error: result.error });
+  }
+  await saveCurrentPaperChatSession(paper, sessionId);
 }
 
 async function regenerateKbMessage(messageId) {
@@ -246,7 +330,7 @@ async function regenerateKbMessage(messageId) {
   const assistantMsg = { role: 'assistant', content: '', id: genId() };
   kb.push(assistantMsg);
   let result = { content: '', error: '' };
-  setChatBusy(true);
+  setChatBusy(true, null, 'kb');
   try {
     result = await window.streamChat('/api/kb/chat', {
       messages: toApiMessages(requestHistory),
@@ -255,7 +339,7 @@ async function regenerateKbMessage(messageId) {
       onRegenerate: () => regenerateKbMessage(assistantMsg.id),
     });
   } finally {
-    setChatBusy(false);
+    setChatBusy(false, null, 'kb');
   }
   assistantMsg.is_error = Boolean(result.error);
   assistantMsg.content = result.content || result.error || '';
@@ -287,9 +371,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const cfg = window.appState.config;
     const prompt = cfg.summarize_prompt || '请精读这篇论文并生成结构化笔记。';
     input.value = '';
-    sumBtn.classList.add('btn-loading');
     await sendMessage(prompt, true);
-    sumBtn.classList.remove('btn-loading');
   });
 
   const citeBtn = document.getElementById('btn-cite');
@@ -309,6 +391,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('chat-session-select').addEventListener('change', e => {
     setActivePaperSession(e.target.value);
     window.renderChatHistory();
+    refreshChatBusyUI();
   });
   document.getElementById('btn-new-chat').addEventListener('click', createPaperChatSession);
 });
@@ -321,4 +404,5 @@ window.chatModule = {
   loadPaperChatSessions,
   createPaperChatSession,
   saveCurrentPaperChatSession,
+  refreshChatBusyUI,
 };

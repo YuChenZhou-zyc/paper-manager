@@ -4,9 +4,11 @@ const state = {
   chatHistories: {},
   chatSessions: {},
   currentChatSessionId: null,
+  activeChatSessionByPaper: {},
   kbHistory: [],
   config: {},
   chatMode: 'paper',
+  chatBusy: { paper: {}, kb: false },
 };
 
 // ── Context menu ────────────────────────────────────────────────────────────
@@ -171,6 +173,7 @@ async function selectPaper(name) {
   document.getElementById('chat-input').disabled = false;
   await window.chatModule?.loadPaperChatSessions?.(name);
   renderChatHistory();
+  window.chatModule?.refreshChatBusyUI?.();
   window.pdfViewer.loadPaper(name);
 }
 
@@ -408,6 +411,7 @@ function renderChatHistory() {
     isSummary: m.is_summary,
     id: m.id,
     onRegenerate: m.role === 'assistant' ? () => window.chatModule?.regeneratePaperMessage?.(m.id) : null,
+    isPending: m.is_pending,
     autoScroll: false,
   }));
   scrollMessagesToBottom();
@@ -489,6 +493,7 @@ function appendMessageDOM(role, content, options = {}) {
     isSummary = false,
     id = null,
     onRegenerate = null,
+    isPending = false,
     autoScroll = true,
   } = options;
   const container = document.getElementById('messages');
@@ -527,20 +532,49 @@ function appendMessageDOM(role, content, options = {}) {
     label.textContent = '精读笔记';
     div.insertBefore(label, div.firstChild);
   }
+  if (isPending) bubble.classList.add('loading-dots');
   container.appendChild(div);
   if (autoScroll) scrollMessagesToBottom();
   return bubble;
 }
 
+function updateMessageDOM(messageId, content, options = {}) {
+  if (!messageId) return;
+  const msg = [...document.querySelectorAll('#messages .msg')].find(el => el.dataset.id === messageId);
+  const bubble = msg?.querySelector('.bubble');
+  if (!bubble) return;
+  const { pending = false, error = null } = options;
+  bubble.dataset.rawContent = content || '';
+  if (error && !content) {
+    bubble.textContent = error;
+  } else {
+    renderMarkdownContent(bubble, content || '');
+    if (error) {
+      const errLine = document.createElement('p');
+      errLine.className = 'stream-error';
+      errLine.textContent = error;
+      bubble.appendChild(errLine);
+    }
+  }
+  bubble.classList.toggle('loading-dots', Boolean(pending));
+}
+
 // ── Streaming helper ─────────────────────────────────────────────────────────
 
 async function streamChat(endpoint, payload, isSummary = false, options = {}) {
-  const bubble = appendMessageDOM('assistant', '', {
-    isSummary,
-    id: options.messageId,
-    onRegenerate: options.onRegenerate,
-    autoScroll: options.autoScroll ?? false,
-  });
+  let bubble;
+  if (options.render === false) {
+    bubble = document.createElement('div');
+    bubble.className = 'bubble';
+    bubble.dataset.rawContent = '';
+  } else {
+    bubble = appendMessageDOM('assistant', '', {
+      isSummary,
+      id: options.messageId,
+      onRegenerate: options.onRegenerate,
+      autoScroll: options.autoScroll ?? false,
+    });
+  }
   bubble.classList.add('loading-dots');
   let fullContent = '';
   try {
@@ -564,6 +598,7 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
             const errorText = '错误：' + data.error;
             bubble.classList.remove('loading-dots');
             bubble.textContent = errorText;
+            options.onError?.(errorText, fullContent);
             return { content: fullContent, error: errorText };
           }
           if (data.content) {
@@ -571,6 +606,7 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
             fullContent += data.content;
             bubble.dataset.rawContent = fullContent;
             renderMarkdownContent(bubble, fullContent);
+            options.onContent?.(fullContent, data.content);
           }
         } catch {}
       }
@@ -586,6 +622,7 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
     } else {
       bubble.textContent = errorText;
     }
+    options.onError?.(errorText, fullContent);
     return { content: fullContent, error: errorText };
   } finally {
     bubble.classList.remove('loading-dots');
@@ -596,6 +633,7 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
 window.appState = state;
 window.renderChatHistory = renderChatHistory;
 window.appendMessageDOM = appendMessageDOM;
+window.updateMessageDOM = updateMessageDOM;
 window.streamChat = streamChat;
 window.scrollMessagesToBottom = scrollMessagesToBottom;
 
@@ -619,6 +657,7 @@ function switchChatMode(mode) {
   } else {
     window.chatModule.renderKbHistory();
   }
+  window.chatModule?.refreshChatBusyUI?.();
 }
 
 window.switchChatMode = switchChatMode;
