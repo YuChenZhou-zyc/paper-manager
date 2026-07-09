@@ -195,6 +195,33 @@ async function sendKbMessage(text) {
   assistantMsg.content = result.content || result.error || '';
 }
 
+async function saveSummaryToKnowledgeBase(paper, assistantMsg) {
+  const content = String(assistantMsg?.content || '').trim();
+  if (!paper || !content || assistantMsg?.is_error) return;
+  try {
+    const saved = await fetch(`/api/summary/records?paper_name=${encodeURIComponent(paper)}`)
+      .then(r => r.json())
+      .then(data => data.records || [])
+      .catch(() => []);
+    const records = saved.filter(m => m.id !== assistantMsg.id);
+    records.push({
+      id: assistantMsg.id,
+      role: 'assistant',
+      content,
+      is_summary: true,
+      is_error: false,
+    });
+    await fetch('/api/summary/save', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({paper_name: paper, messages: records}),
+    });
+    if (document.querySelector('.tab.active[data-tab=kb]')) window.kbModule?.loadList?.();
+  } catch (err) {
+    console.warn('auto save summary failed', err);
+  }
+}
+
 async function sendMessage(content, isSummary = false) {
   const paper = window.appState.currentPaper;
   if (!paper) return;
@@ -256,6 +283,7 @@ async function sendMessage(content, isSummary = false) {
     window.updateMessageDOM?.(assistantMsg.id, assistantMsg.content, { pending: false, error: result.error });
   }
   await saveCurrentPaperChatSession(paper, sessionId);
+  if (isSummary && !result.error) await saveSummaryToKnowledgeBase(paper, assistantMsg);
 }
 
 async function regeneratePaperMessage(messageId) {
@@ -315,6 +343,7 @@ async function regeneratePaperMessage(messageId) {
     window.updateMessageDOM?.(assistantMsg.id, assistantMsg.content, { pending: false, error: result.error });
   }
   await saveCurrentPaperChatSession(paper, sessionId);
+  if (oldMsg.is_summary && !result.error) await saveSummaryToKnowledgeBase(paper, assistantMsg);
 }
 
 async function regenerateKbMessage(messageId) {

@@ -71,6 +71,7 @@ DEFAULTS = {
     'api_key': '',
     'model': 'gpt-4o',
     'summarize_prompt': DEFAULT_SUMMARIZE_PROMPT,
+    'git_remote': '',
 }
 
 

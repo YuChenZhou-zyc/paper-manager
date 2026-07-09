@@ -1,5 +1,6 @@
 import json
 import pathlib
+import subprocess
 import threading
 import hashlib
 import uuid
@@ -220,6 +221,175 @@ def api_workspace_set():
     return jsonify({'ok': True})
 
 
+SYNC_GITIGNORE = [
+    '.cache/',
+    '.DS_Store',
+    'Thumbs.db',
+    '*.tmp',
+    '*.temp',
+    '~$*',
+]
+
+
+def git_workspace() -> pathlib.Path:
+    ws_value = str(config.load().get('workspace') or '').strip()
+    if not ws_value:
+        raise ValueError('workspace not set')
+    ws = pathlib.Path(ws_value)
+    ws.mkdir(parents=True, exist_ok=True)
+    for sub in ('PDFs', 'summaries', 'chat_history', '.cache'):
+        (ws / sub).mkdir(parents=True, exist_ok=True)
+    return ws
+
+
+def run_git(args: list[str], cwd: pathlib.Path | None = None, timeout: int = 120) -> dict:
+    try:
+        proc = subprocess.run(
+            ['git', *args],
+            cwd=str(cwd or git_workspace()),
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            capture_output=True,
+            timeout=timeout,
+        )
+        return {
+            'ok': proc.returncode == 0,
+            'code': proc.returncode,
+            'out': (proc.stdout or '').strip(),
+            'err': (proc.stderr or '').strip(),
+            'cmd': 'git ' + ' '.join(args),
+        }
+    except FileNotFoundError:
+        return {'ok': False, 'code': 127, 'out': '', 'err': 'git not found', 'cmd': 'git ' + ' '.join(args)}
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'code': 124, 'out': '', 'err': 'git command timed out', 'cmd': 'git ' + ' '.join(args)}
+
+
+def ensure_sync_gitignore(ws: pathlib.Path) -> None:
+    path = ws / '.gitignore'
+    existing = path.read_text(encoding='utf-8') if path.exists() else ''
+    lines = existing.splitlines()
+    changed = False
+    for item in SYNC_GITIGNORE:
+        if item not in lines:
+            lines.append(item)
+            changed = True
+    if changed:
+        path.write_text('\n'.join(lines).strip() + '\n', encoding='utf-8')
+
+
+def ensure_git_repo(remote: str = '') -> tuple[pathlib.Path, list[dict]]:
+    ws = git_workspace()
+    logs: list[dict] = []
+    if not (ws / '.git').exists():
+        logs.append(run_git(['init'], ws))
+    ensure_sync_gitignore(ws)
+    logs.append(run_git(['config', 'user.name', 'PaperApp'], ws))
+    logs.append(run_git(['config', 'user.email', 'paperapp@local'], ws))
+    if remote:
+        existing = run_git(['remote', 'get-url', 'origin'], ws)
+        if existing['ok']:
+            logs.append(run_git(['remote', 'set-url', 'origin', remote], ws))
+        else:
+            logs.append(run_git(['remote', 'add', 'origin', remote], ws))
+    return ws, logs
+
+
+def git_status_payload() -> dict:
+    cfg = config.load()
+    try:
+        ws = git_workspace()
+    except Exception as exc:
+        return {'ok': False, 'error': str(exc), 'remote': cfg.get('git_remote', '')}
+    initialized = (ws / '.git').exists()
+    payload = {
+        'ok': True,
+        'workspace': str(ws),
+        'initialized': initialized,
+        'remote': cfg.get('git_remote', ''),
+        'branch': '',
+        'dirty': False,
+        'changes': [],
+        'last_commit': '',
+    }
+    if not initialized:
+        return payload
+    remote = run_git(['remote', 'get-url', 'origin'], ws)
+    if remote['ok']:
+        payload['remote'] = remote['out']
+    branch = run_git(['branch', '--show-current'], ws)
+    if branch['ok']:
+        payload['branch'] = branch['out']
+    status = run_git(['status', '--porcelain'], ws)
+    if status['ok']:
+        payload['changes'] = [line for line in status['out'].splitlines() if line.strip()]
+        payload['dirty'] = bool(payload['changes'])
+    last = run_git(['log', '-1', '--pretty=%h %ad %s', '--date=short'], ws)
+    if last['ok']:
+        payload['last_commit'] = last['out']
+    return payload
+
+
+@app.route('/api/sync/status')
+def api_sync_status():
+    return jsonify(git_status_payload())
+
+
+@app.route('/api/sync/init', methods=['POST'])
+def api_sync_init():
+    remote = (request.json or {}).get('remote', '').strip()
+    cfg = config.load()
+    if remote:
+        cfg['git_remote'] = remote
+        config.save(cfg)
+    ws, logs = ensure_git_repo(remote or cfg.get('git_remote', ''))
+    return jsonify({'ok': all(log['ok'] for log in logs), 'workspace': str(ws), 'logs': logs, 'status': git_status_payload()})
+
+
+@app.route('/api/sync/remote', methods=['POST'])
+def api_sync_remote():
+    remote = (request.json or {}).get('remote', '').strip()
+    cfg = config.load()
+    cfg['git_remote'] = remote
+    config.save(cfg)
+    logs = []
+    if remote:
+        ws, logs = ensure_git_repo(remote)
+    return jsonify({'ok': all(log['ok'] for log in logs), 'remote': remote, 'logs': logs, 'status': git_status_payload()})
+
+
+@app.route('/api/sync/run', methods=['POST'])
+def api_sync_run():
+    cfg = config.load()
+    remote = (request.json or {}).get('remote', '').strip() or cfg.get('git_remote', '').strip()
+    if remote and remote != cfg.get('git_remote', ''):
+        cfg['git_remote'] = remote
+        config.save(cfg)
+    ws, logs = ensure_git_repo(remote)
+
+    logs.append(run_git(['add', 'PDFs', 'summaries', 'chat_history', '.gitignore'], ws))
+    staged = run_git(['diff', '--cached', '--quiet'], ws)
+    if staged['code'] == 1:
+        logs.append(run_git(['commit', '-m', f'PaperApp sync {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}'], ws))
+    elif not staged['ok'] and staged['code'] != 0:
+        logs.append(staged)
+
+    if remote:
+        branch = run_git(['branch', '--show-current'], ws)
+        branch_name = branch['out'] if branch['ok'] and branch['out'] else 'main'
+        fetch = run_git(['fetch', 'origin'], ws)
+        logs.append(fetch)
+        if fetch['ok']:
+            remote_branch = run_git(['rev-parse', '--verify', f'origin/{branch_name}'], ws)
+            if remote_branch['ok']:
+                logs.append(run_git(['pull', '--rebase', 'origin', branch_name], ws, timeout=180))
+        logs.append(run_git(['push', '-u', 'origin', branch_name], ws, timeout=180))
+
+    ok = all(log['ok'] for log in logs if log['cmd'].startswith('git add') or log['cmd'].startswith('git commit') or log['cmd'].startswith('git push') or log['cmd'].startswith('git pull') or log['cmd'].startswith('git init') or log['cmd'].startswith('git remote') or log['cmd'].startswith('git config'))
+    return jsonify({'ok': ok, 'logs': logs, 'status': git_status_payload()})
+
+
 # ── papers ───────────────────────────────────────────────────────────────────
 
 @app.route('/api/papers')
@@ -335,20 +505,37 @@ def api_arxiv_download():
     import re, urllib.request as urlreq
     url = request.json.get('url', '').strip()
     folder = request.json.get('folder', '').strip('/')
+    filename = request.json.get('filename', '').strip()
+    if folder.startswith('{'):
+        try:
+            folder_data = json.loads(folder)
+            folder = str(folder_data.get('folder') or '').strip('/')
+            filename = str(folder_data.get('filename') or filename).strip()
+        except Exception:
+            folder = ''
     m = re.search(r'(\d{4}\.\d{4,5}(?:v\d+)?)', url)
     if not m:
         return jsonify({'error': '无效的 arXiv ID'}), 400
     arxiv_id = m.group(1)
+    filename = pathlib.Path(filename or f'{arxiv_id}.pdf').name
+    filename = re.sub(r'[<>:"/\\\\|?*]+', '_', filename).strip()
+    if not filename:
+        filename = f'{arxiv_id}.pdf'
+    if not filename.lower().endswith('.pdf'):
+        filename += '.pdf'
+    folder = folder.replace('\\', '/').strip('/')
+    if folder and any(part in ('', '.', '..') for part in folder.split('/')):
+        return jsonify({'error': 'invalid folder'}), 400
     ws = workspace()
     dest_dir = ws / 'PDFs' / folder if folder else ws / 'PDFs'
     dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / f'{arxiv_id}.pdf'
+    dest = dest_dir / filename
     rel = str(dest.relative_to(ws / 'PDFs')).replace('\\', '/')
     if dest.exists():
         return jsonify({'name': rel, 'status': 'exists'})
     try:
         req = urlreq.Request(
-            f'https://arxiv.org/pdf/{arxiv_id}.pdf',
+            f'https://arxiv.org/pdf/{arxiv_id}',
             headers={'User-Agent': 'Mozilla/5.0'}
         )
         with urlreq.urlopen(req) as resp, open(str(dest), 'wb') as f:

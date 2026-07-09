@@ -16,6 +16,75 @@ const state = {
 let _ctx = null;
 let _saveModalRecords = [];
 
+function currentFolderOf(path) {
+  const parts = String(path || '').split('/');
+  parts.pop();
+  return parts.join('/');
+}
+
+function normalizeFolderName(name) {
+  return String(name || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .map(part => part.replace(/[<>:"|?*]+/g, '_').trim())
+    .join('/')
+    .replace(/^\/+|\/+$/g, '');
+}
+
+function getMoveFolders() {
+  return [...new Set([...document.querySelectorAll('.folder-header')].map(h => h.dataset.path).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b));
+}
+
+function openMoveModal() {
+  if (!_ctx || _ctx.type !== 'file') return;
+  const select = document.getElementById('move-folder-select');
+  const input = document.getElementById('move-folder-new');
+  const currentFolder = currentFolderOf(_ctx.path);
+  select.innerHTML = '';
+  const rootOpt = document.createElement('option');
+  rootOpt.value = '';
+  rootOpt.textContent = '根目录';
+  select.appendChild(rootOpt);
+  getMoveFolders().forEach(folder => {
+    const opt = document.createElement('option');
+    opt.value = folder;
+    opt.textContent = folder;
+    select.appendChild(opt);
+  });
+  select.value = currentFolder;
+  input.value = '';
+  document.getElementById('modal-move').style.display = 'flex';
+  setTimeout(() => input.focus(), 0);
+}
+
+async function confirmMoveFile() {
+  if (!_ctx || _ctx.type !== 'file') return;
+  const select = document.getElementById('move-folder-select');
+  const input = document.getElementById('move-folder-new');
+  const src = _ctx.path;
+  const destFolder = normalizeFolderName(input.value) || normalizeFolderName(select.value);
+  if (destFolder && destFolder.split('/').some(part => !part || part === '.' || part === '..')) {
+    alert('文件夹名称无效');
+    return;
+  }
+  if (destFolder === currentFolderOf(src)) {
+    document.getElementById('modal-move').style.display = 'none';
+    return;
+  }
+  await fetch('/api/file/move', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({src, folder: destFolder}),
+  });
+  document.getElementById('modal-move').style.display = 'none';
+  const movedPath = destFolder ? `${destFolder}/${src.split('/').pop()}` : src.split('/').pop();
+  const wasOpen = state.currentPaper === src;
+  if (wasOpen) state.currentPaper = null;
+  await loadPapers();
+  if (wasOpen) await selectPaper(movedPath);
+}
+
 function initCtxMenu() {
   const menu = document.getElementById('ctx-menu');
 
@@ -73,6 +142,8 @@ function initCtxMenu() {
 
   document.getElementById('ctx-move').addEventListener('click', async () => {
     if (!_ctx || _ctx.type !== 'file') return;
+    openMoveModal();
+    return;
     const folders = [...document.querySelectorAll('.folder-header')].map(h => h.dataset.path);
     const dest = prompt('移动到文件夹（留空为根目录）：\n可选：' + (folders.join(', ') || '（无文件夹）'));
     if (dest === null) return;
@@ -161,6 +232,30 @@ function makePaperLi(paper) {
   return li;
 }
 
+function extractArxivId(value) {
+  const match = String(value || '').trim().match(/(\d{4}\.\d{4,5}(?:v\d+)?)/);
+  return match ? match[1] : '';
+}
+
+function arxivPdfUrl(arxivId) {
+  return `https://arxiv.org/pdf/${arxivId}`;
+}
+
+function normalizeArxivInput() {
+  const input = document.getElementById('arxiv-input');
+  const arxivId = extractArxivId(input.value);
+  if (arxivId) input.value = arxivPdfUrl(arxivId);
+  return arxivId;
+}
+
+function normalizePdfFilename(name, fallback) {
+  let filename = String(name || '').trim();
+  if (!filename) filename = fallback;
+  filename = filename.replace(/[<>:"/\\|?*]+/g, '_').replace(/\s+/g, ' ').trim();
+  if (!filename.toLowerCase().endsWith('.pdf')) filename += '.pdf';
+  return filename;
+}
+
 async function selectPaper(name) {
   state.currentPaper = name;
   document.querySelectorAll('#paper-list .paper-item').forEach(li => {
@@ -213,9 +308,16 @@ function bindUI() {
 
   // ArXiv download
   document.getElementById('btn-arxiv-dl').addEventListener('click', async () => {
-    const url = document.getElementById('arxiv-input').value.trim();
-    const folder = document.getElementById('arxiv-folder').value;
+    const input = document.getElementById('arxiv-input');
+    const arxivId = normalizeArxivInput();
+    const url = input.value.trim();
+    let folder = document.getElementById('arxiv-folder').value;
     if (!url) return;
+    if (!arxivId) { alert('无效的 arXiv ID 或链接'); return; }
+    const filenameInput = prompt('保存文件名：', `${arxivId}.pdf`);
+    if (filenameInput === null) return;
+    const filename = normalizePdfFilename(filenameInput, `${arxivId}.pdf`);
+    folder = JSON.stringify({folder, filename});
     const btn = document.getElementById('btn-arxiv-dl');
     btn.disabled = true; btn.classList.add('btn-loading');
     const res = await fetch('/api/arxiv/download', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({url, folder}) }).then(r => r.json()).catch(() => ({error: '网络错误'}));
@@ -226,6 +328,7 @@ function bindUI() {
     if (res.name) selectPaper(res.name);
   });
   document.getElementById('arxiv-input').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('btn-arxiv-dl').click(); });
+  document.getElementById('arxiv-input').addEventListener('blur', normalizeArxivInput);
 
   // Panel resize
   let _drag = null;
@@ -260,6 +363,10 @@ function bindUI() {
     document.getElementById('modal-settings').style.display = 'none';
   });
   document.getElementById('btn-settings-save').addEventListener('click', saveSettings);
+  document.getElementById('btn-sync-refresh').addEventListener('click', refreshSyncStatus);
+  document.getElementById('btn-sync-init').addEventListener('click', initSyncRepo);
+  document.getElementById('btn-sync-save-remote').addEventListener('click', saveSyncRemote);
+  document.getElementById('btn-sync-run').addEventListener('click', runSync);
   document.getElementById('btn-pick-workspace').addEventListener('click', async () => {
     const path = await window.pywebview?.api?.pick_folder?.() || prompt('工作区路径：');
     if (path) document.getElementById('cfg-workspace').value = typeof path === 'string' ? path : path[0];
@@ -285,6 +392,16 @@ function bindUI() {
     document.getElementById('modal-save').style.display = 'none';
   });
   document.getElementById('btn-save-confirm').addEventListener('click', confirmSave);
+  document.getElementById('btn-move-cancel').addEventListener('click', () => {
+    document.getElementById('modal-move').style.display = 'none';
+  });
+  document.getElementById('btn-move-confirm').addEventListener('click', confirmMoveFile);
+  document.getElementById('move-folder-new').addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      confirmMoveFile();
+    }
+  });
 }
 
 // ── Settings ────────────────────────────────────────────────────────────────
@@ -292,11 +409,79 @@ function bindUI() {
 async function openSettings() {
   const cfg = await fetch('/api/config/full').then(r => r.json());
   document.getElementById('cfg-workspace').value = cfg.workspace || '';
+  document.getElementById('cfg-git-remote').value = cfg.git_remote || '';
   document.getElementById('cfg-api-base').value = cfg.api_base || '';
   document.getElementById('cfg-api-key').value = cfg.api_key || '';
   document.getElementById('cfg-model').value = cfg.model || '';
   document.getElementById('cfg-prompt').value = cfg.summarize_prompt || '';
   document.getElementById('modal-settings').style.display = 'flex';
+  refreshSyncStatus();
+}
+
+function renderSyncStatus(data, logs = []) {
+  const box = document.getElementById('sync-status');
+  if (!box) return;
+  if (!data?.ok) {
+    box.textContent = data?.error || '无法读取同步状态';
+    return;
+  }
+  const lines = [
+    `工作区: ${data.workspace || '-'}`,
+    `Git 仓库: ${data.initialized ? '已初始化' : '未初始化'}`,
+    `分支: ${data.branch || '-'}`,
+    `远程: ${data.remote || '-'}`,
+    `本地变更: ${data.dirty ? `${data.changes.length} 项` : '无'}`,
+    `最近提交: ${data.last_commit || '-'}`,
+  ];
+  if (logs.length) {
+    lines.push('', '操作日志:');
+    logs.forEach(log => {
+      lines.push(`$ ${log.cmd}`);
+      if (log.out) lines.push(log.out);
+      if (log.err) lines.push(log.err);
+    });
+  }
+  box.textContent = lines.join('\n');
+}
+
+async function refreshSyncStatus() {
+  const data = await fetch('/api/sync/status').then(r => r.json()).catch(err => ({ok: false, error: String(err)}));
+  renderSyncStatus(data);
+}
+
+async function initSyncRepo() {
+  const remote = document.getElementById('cfg-git-remote').value.trim();
+  const data = await fetch('/api/sync/init', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({remote}),
+  }).then(r => r.json()).catch(err => ({ok: false, error: String(err)}));
+  renderSyncStatus(data.status || data, data.logs || []);
+}
+
+async function saveSyncRemote() {
+  const remote = document.getElementById('cfg-git-remote').value.trim();
+  const data = await fetch('/api/sync/remote', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({remote}),
+  }).then(r => r.json()).catch(err => ({ok: false, error: String(err)}));
+  renderSyncStatus(data.status || data, data.logs || []);
+}
+
+async function runSync() {
+  const btn = document.getElementById('btn-sync-run');
+  const remote = document.getElementById('cfg-git-remote').value.trim();
+  btn.disabled = true;
+  btn.classList.add('btn-loading');
+  const data = await fetch('/api/sync/run', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({remote}),
+  }).then(r => r.json()).catch(err => ({ok: false, error: String(err)}));
+  btn.disabled = false;
+  btn.classList.remove('btn-loading');
+  renderSyncStatus(data.status || data, data.logs || []);
 }
 
 async function saveSettings() {
@@ -310,6 +495,7 @@ async function saveSettings() {
       api_base: document.getElementById('cfg-api-base').value.trim(),
       api_key: document.getElementById('cfg-api-key').value.trim(),
       model: document.getElementById('cfg-model').value.trim(),
+      git_remote: document.getElementById('cfg-git-remote').value.trim(),
       summarize_prompt: document.getElementById('cfg-prompt').value,
     }),
   });

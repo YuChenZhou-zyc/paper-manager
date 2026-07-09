@@ -42,6 +42,7 @@
     <!-- PDF view -->
     <div id="panel-pdf" class="panel active">
       <div id="pdf-toolbar">
+        <button id="btn-pdf-back" title="返回论文" disabled>←</button>
         <span id="parse-status">← 从左侧选择论文</span>
       </div>
       <div id="pdf-container"></div>
@@ -113,6 +114,19 @@
         <button id="btn-pick-workspace">选择…</button>
       </div>
     </label>
+    <div class="settings-section">
+      <h4>云端同步</h4>
+      <label>Git 远程仓库地址
+        <input id="cfg-git-remote" type="text" placeholder="https://github.com/user/repo.git">
+      </label>
+      <div class="sync-actions">
+        <button id="btn-sync-init" type="button">初始化仓库</button>
+        <button id="btn-sync-save-remote" type="button">保存远程</button>
+        <button id="btn-sync-run" type="button" class="primary">一键同步</button>
+        <button id="btn-sync-refresh" type="button">刷新状态</button>
+      </div>
+      <pre id="sync-status">未初始化</pre>
+    </div>
     <label>API Base URL<input id="cfg-api-base" type="text"></label>
     <label>API Key<input id="cfg-api-key" type="password"></label>
     <label>模型名<input id="cfg-model" type="text"></label>
@@ -135,6 +149,23 @@
     <div class="modal-actions">
       <button id="btn-save-cancel">取消</button>
       <button id="btn-save-confirm" class="primary">保存到知识库</button>
+    </div>
+  </div>
+</div>
+
+<!-- Move file dialog -->
+<div id="modal-move" class="modal" style="display:none">
+  <div class="modal-box">
+    <h3>移动文件</h3>
+    <label>选择已有文件夹
+      <select id="move-folder-select"></select>
+    </label>
+    <label>或输入新文件夹名
+      <input id="move-folder-new" type="text" placeholder="留空则使用上面的选择">
+    </label>
+    <div class="modal-actions">
+      <button id="btn-move-cancel">取消</button>
+      <button id="btn-move-confirm" class="primary">移动</button>
     </div>
   </div>
 </div>

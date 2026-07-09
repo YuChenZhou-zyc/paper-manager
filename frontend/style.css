@@ -148,11 +148,17 @@ html, body { height: 100%; overflow: hidden; font-family: 'Segoe UI', system-ui,
 .modal-box { background: #fff; border-radius: 12px; padding: 24px; width: 480px; max-width: 95vw; max-height: 85vh; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
 .modal-box h3 { font-size: 16px; font-weight: 600; }
 .modal-box label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text2); }
-.modal-box input, .modal-box textarea { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; outline: none; font-family: inherit; }
-.modal-box input:focus, .modal-box textarea:focus { border-color: var(--primary); }
+.modal-box input, .modal-box textarea, .modal-box select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 13px; outline: none; font-family: inherit; background: #fff; }
+.modal-box input:focus, .modal-box textarea:focus, .modal-box select:focus { border-color: var(--primary); }
 .row-input { display: flex; gap: 6px; }
 .row-input input { flex: 1; }
 .row-input button, #btn-reset-prompt { padding: 6px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; font-size: 12px; margin-top: 4px; align-self: flex-start; }
+.settings-section { border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: #fafbfc; }
+.settings-section h4 { font-size: 13px; font-weight: 600; color: var(--text); }
+.sync-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sync-actions button { padding: 6px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); cursor: pointer; font-size: 12px; }
+.sync-actions button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+#sync-status { max-height: 150px; overflow: auto; white-space: pre-wrap; word-break: break-word; background: #111827; color: #d1d5db; border-radius: 6px; padding: 8px; font-size: 11px; line-height: 1.45; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
 .modal-actions button { padding: 8px 18px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); cursor: pointer; font-size: 13px; }
 .modal-actions button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }

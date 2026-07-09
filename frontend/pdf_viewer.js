@@ -3,14 +3,41 @@
 const pdfViewer = (() => {
   const parseStatus = document.getElementById('parse-status');
   const container = document.getElementById('pdf-container');
+  const backBtn = document.getElementById('btn-pdf-back');
+  let currentName = null;
+  let currentSrc = '';
+  let frame = null;
+
+  function setBackEnabled(enabled) {
+    if (backBtn) backBtn.disabled = !enabled;
+  }
+
+  function resetToCurrentPaper() {
+    if (!frame || !currentSrc) return;
+    frame.src = currentSrc;
+  }
+
+  function goBack() {
+    if (!frame || !currentName) return;
+    try {
+      frame.contentWindow.history.back();
+    } catch (err) {
+      resetToCurrentPaper();
+    }
+  }
+
+  if (backBtn) backBtn.addEventListener('click', goBack);
 
   function loadPaper(name) {
+    currentName = name;
+    currentSrc = `/api/pdf/${encodeURIComponent(name)}`;
     container.innerHTML = '';
     parseStatus.textContent = '';
-    const frame = document.createElement('iframe');
-    frame.src = `/api/pdf/${encodeURIComponent(name)}`;
+    frame = document.createElement('iframe');
+    frame.src = currentSrc;
     frame.style.cssText = 'width:100%;height:100%;border:none;display:block;';
     container.appendChild(frame);
+    setBackEnabled(true);
     fetch(`/api/pdf/${encodeURIComponent(name)}/parse_status`)
       .then(r => r.json())
       .then(s => { if (s.status !== 'done') parsePaperStream(name); });
@@ -36,7 +63,7 @@ const pdfViewer = (() => {
     }
   }
 
-  return { loadPaper };
+  return { loadPaper, goBack };
 })();
 
 window.pdfViewer = pdfViewer;
