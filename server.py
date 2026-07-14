@@ -43,6 +43,15 @@ def model_request_options(cfg: dict) -> dict:
     }
 
 
+def delta_value(delta, key: str) -> str:
+    value = getattr(delta, key, None)
+    if value is None and isinstance(delta, dict):
+        value = delta.get(key)
+    if value is None and hasattr(delta, 'model_extra'):
+        value = (delta.model_extra or {}).get(key)
+    return value or ''
+
+
 SUMMARY_RECORD_START = '<!-- paperapp-summary-record '
 SUMMARY_RECORD_END = '<!-- /paperapp-summary-record -->'
 LEGACY_SUMMARY_ID = '__legacy_summary__'
@@ -720,9 +729,13 @@ def api_chat():
                 **model_request_options(cfg),
             )
             for chunk in stream:
-                delta = chunk.choices[0].delta.content or ''
-                if delta:
-                    yield f'data: {json.dumps({"content": delta})}\n\n'
+                delta = chunk.choices[0].delta
+                reasoning = delta_value(delta, 'reasoning_content')
+                content = delta_value(delta, 'content')
+                if reasoning:
+                    yield f'data: {json.dumps({"reasoning": reasoning})}\n\n'
+                if content:
+                    yield f'data: {json.dumps({"content": content})}\n\n'
         except Exception as e:
             yield f'data: {json.dumps({"error": str(e)})}\n\n'
         yield 'data: [DONE]\n\n'
@@ -890,9 +903,13 @@ def api_kb_chat():
                 **model_request_options(cfg),
             )
             for chunk in stream:
-                delta = chunk.choices[0].delta.content or ''
-                if delta:
-                    yield f'data: {json.dumps({"content": delta})}\n\n'
+                delta = chunk.choices[0].delta
+                reasoning = delta_value(delta, 'reasoning_content')
+                content = delta_value(delta, 'content')
+                if reasoning:
+                    yield f'data: {json.dumps({"reasoning": reasoning})}\n\n'
+                if content:
+                    yield f'data: {json.dumps({"content": content})}\n\n'
         except Exception as e:
             yield f'data: {json.dumps({"error": str(e)})}\n\n'
         yield 'data: [DONE]\n\n'

@@ -902,6 +902,32 @@ function renderMarkdownContent(element, content) {
 
 window.renderMarkdownContent = renderMarkdownContent;
 
+function getReasoningPanel(bubble, create = false) {
+  const msg = bubble?.closest?.('.msg');
+  if (!msg) return null;
+  let panel = [...msg.children].find(child => child.classList?.contains('reasoning-panel'));
+  if (panel || !create) return panel;
+
+  panel = document.createElement('details');
+  panel.className = 'reasoning-panel';
+  const summary = document.createElement('summary');
+  summary.textContent = '查看思考过程';
+  const content = document.createElement('div');
+  content.className = 'reasoning-content vscode-markdown';
+  panel.append(summary, content);
+  msg.insertBefore(panel, bubble);
+  return panel;
+}
+
+function updateReasoningPanel(bubble, reasoning) {
+  const text = String(reasoning || '').trim();
+  if (!text) return;
+  const panel = getReasoningPanel(bubble, true);
+  if (!panel) return;
+  const content = panel.querySelector('.reasoning-content');
+  renderMarkdownContent(content, text);
+}
+
 function appendMessageDOM(role, content, options = {}) {
   if (typeof options === 'boolean') options = { isSummary: options };
   const {
@@ -910,6 +936,7 @@ function appendMessageDOM(role, content, options = {}) {
     onRegenerate = null,
     isPending = false,
     autoScroll = true,
+    reasoning = '',
   } = options;
   const container = document.getElementById('messages');
   const div = document.createElement('div');
@@ -937,6 +964,7 @@ function appendMessageDOM(role, content, options = {}) {
     }
     div.appendChild(bubble);
     div.appendChild(actions);
+    updateReasoningPanel(bubble, reasoning);
   } else {
     bubble.textContent = content;
     div.appendChild(bubble);
@@ -958,7 +986,8 @@ function updateMessageDOM(messageId, content, options = {}) {
   const msg = [...document.querySelectorAll('#messages .msg')].find(el => el.dataset.id === messageId);
   const bubble = msg?.querySelector('.bubble');
   if (!bubble) return;
-  const { pending = false, error = null } = options;
+  const { pending = false, error = null, reasoning = null } = options;
+  if (reasoning) updateReasoningPanel(bubble, reasoning);
   bubble.dataset.rawContent = content || '';
   if (error && !content) {
     bubble.textContent = error;
@@ -992,6 +1021,7 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
   }
   bubble.classList.add('loading-dots');
   let fullContent = '';
+  let fullReasoning = '';
   try {
     const resp = await fetch(endpoint, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload) });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -1015,6 +1045,11 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
             bubble.textContent = errorText;
             options.onError?.(errorText, fullContent);
             return { content: fullContent, error: errorText };
+          }
+          if (data.reasoning) {
+            fullReasoning += data.reasoning;
+            updateReasoningPanel(bubble, fullReasoning);
+            options.onReasoning?.(fullReasoning, data.reasoning);
           }
           if (data.content) {
             bubble.classList.remove('loading-dots');
