@@ -619,6 +619,21 @@ function looksLikeLatex(text) {
   return /\\[a-zA-Z]+|[_^{}=<>]/.test(text);
 }
 
+function stripMathTextBlocks(text) {
+  return String(text || '').replace(/\\text\{[^{}]*\}/g, '');
+}
+
+function isInvalidMathCapture(formula, display) {
+  const text = String(formula || '');
+  const withoutTextBlocks = stripMathTextBlocks(text);
+  if (!text.trim() || !looksLikeLatex(text)) return true;
+  if (!display && /[\r\n]/.test(text)) return true;
+  if (text.length > 1200) return true;
+  if (/(^|\n)\s{0,3}#{1,6}\s|(^|\n)\s*[-*+]\s+\S|\*\*/.test(text)) return true;
+  if (/[\u4e00-\u9fff]{6,}/.test(withoutTextBlocks)) return true;
+  return false;
+}
+
 function normalizeParenthesizedMath(content) {
   let output = '';
   let i = 0;
@@ -671,12 +686,16 @@ function normalizeMixedMathLines(content) {
     const before = body.slice(0, first).trim();
     const inside = body.slice(first + 1, second).trim();
     const after = body.slice(second + 1).trim();
-    const merged = `${before} ${inside} ${after}`.trim().replace(/\s+/g, ' ');
-    const formulaLikeLine = before && inside && after && looksLikeLatex(merged) && /^[A-Za-z\\{}\^_\s\d=+\-*/(),.]+/.test(before);
-    const trailingMath = /\\[a-zA-Z]+|[_^{}=<>]|\\mathbb|\\in|\\times/.test(after);
+    const formulaHeadMatch = before.match(/^(.*?)([A-Za-z\\][A-Za-z0-9\\{}\^_\s=+\-*/(),.]*=\s*)$/);
+    const leadText = (formulaHeadMatch?.[1] || '').trimEnd();
+    const formulaHead = (formulaHeadMatch?.[2] || before).trim();
+    const trailingMath = after && looksLikeLatex(after) && /^[\\A-Za-z0-9_^{},+\-*/=<>()[\]\s.]+$/.test(after);
+    const merged = `${formulaHead} ${inside} ${after}`.trim().replace(/\s+/g, ' ');
+    const formulaLikeLine = formulaHead && inside && trailingMath && looksLikeLatex(merged);
 
     if (!formulaLikeLine || !trailingMath) return line;
-    return `${indent}$$\n${merged}\n${indent}$$`;
+    const formulaBlock = `${indent}$$\n${merged}\n${indent}$$`;
+    return leadText ? `${indent}${leadText}\n${formulaBlock}` : formulaBlock;
   }).join('\n');
 }
 
@@ -719,8 +738,27 @@ function findClosingDelimiter(text, start, delimiter) {
   return -1;
 }
 
+function findClosingInlineDollar(text, start) {
+  let i = start;
+  while (i < text.length) {
+    if (text[i] === '\n' || text[i] === '\r') return -1;
+    if (text[i] === '$' && !isEscaped(text, i)) return i;
+    i++;
+  }
+  return -1;
+}
+
+function stripUnescapedDollars(text) {
+  let output = '';
+  for (let i = 0; i < String(text || '').length; i++) {
+    if (text[i] === '$' && !isEscaped(text, i)) continue;
+    output += text[i];
+  }
+  return output;
+}
+
 function normalizeLatexFormula(formula) {
-  return String(formula || '')
+  return stripUnescapedDollars(String(formula || ''))
     .trim()
     .replace(/\\hat\{([^{}]+)\}([A-Za-z])\b/g, '\\hat{$1}_$2')
     .replace(/\\text\{([^{}]+)\}\s*\{\s*\\text\{([^{}]+)\}\s*\}/g, '\\text{$1}_{\\text{$2}}')
@@ -746,42 +784,54 @@ function extractMathSegments(markdown) {
     if (markdown.startsWith('$$', i) && !isEscaped(markdown, i)) {
       const end = findClosingDelimiter(markdown, i + 2, '$$');
       if (end >= 0) {
-        segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 2, end)), display: true });
-        output += `\n\n${token}\n\n`;
-        i = end + 2;
-        continue;
+        const formula = normalizeLatexFormula(markdown.slice(i + 2, end));
+        if (!isInvalidMathCapture(formula, true)) {
+          segments.push({ token, formula, display: true });
+          output += `\n\n${token}\n\n`;
+          i = end + 2;
+          continue;
+        }
       }
     }
 
     if (markdown.startsWith('\\[', i) && !isEscaped(markdown, i)) {
       const end = findClosingDelimiter(markdown, i + 2, '\\]');
       if (end >= 0) {
-        segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 2, end)), display: true });
-        output += `\n\n${token}\n\n`;
-        i = end + 2;
-        continue;
+        const formula = normalizeLatexFormula(markdown.slice(i + 2, end));
+        if (!isInvalidMathCapture(formula, true)) {
+          segments.push({ token, formula, display: true });
+          output += `\n\n${token}\n\n`;
+          i = end + 2;
+          continue;
+        }
       }
     }
 
     if (markdown.startsWith('\\(', i) && !isEscaped(markdown, i)) {
       const end = findClosingDelimiter(markdown, i + 2, '\\)');
       if (end >= 0) {
-        segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 2, end)), display: false });
-        output += token;
-        i = end + 2;
-        continue;
+        const formula = normalizeLatexFormula(markdown.slice(i + 2, end));
+        if (!isInvalidMathCapture(formula, false)) {
+          segments.push({ token, formula, display: false });
+          output += token;
+          i = end + 2;
+          continue;
+        }
       }
     }
 
     if (markdown[i] === '$' && markdown[i + 1] !== '$' && !isEscaped(markdown, i)) {
       const next = markdown[i + 1] || '';
       if (!/\s|\d/.test(next)) {
-        const end = findClosingDelimiter(markdown, i + 1, '$');
+        const end = findClosingInlineDollar(markdown, i + 1);
         if (end >= 0 && !/\s/.test(markdown[end - 1] || '')) {
-          segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 1, end)), display: false });
-          output += token;
-          i = end + 1;
-          continue;
+          const formula = normalizeLatexFormula(markdown.slice(i + 1, end));
+          if (!isInvalidMathCapture(formula, false)) {
+            segments.push({ token, formula, display: false });
+            output += token;
+            i = end + 1;
+            continue;
+          }
         }
       }
     }
