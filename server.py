@@ -30,7 +30,74 @@ LEGACY_SUMMARY_ID = '__legacy_summary__'
 
 
 def summary_path(paper_name: str) -> pathlib.Path:
+    rel = pathlib.PurePosixPath(str(paper_name).replace('\\', '/'))
+    parts = [p for p in rel.parts if p not in ('', '.', '..')]
+    if not parts:
+        return summaries_dir() / 'untitled.md'
+    folder_parts = parts[:-1]
+    stem = pathlib.PurePosixPath(parts[-1]).stem
+    return summaries_dir().joinpath(*folder_parts, f'{stem}.md')
+
+
+def legacy_summary_path(paper_name: str) -> pathlib.Path:
     return summaries_dir() / f'{pathlib.Path(paper_name).stem}.md'
+
+
+def existing_summary_path(paper_name: str) -> pathlib.Path:
+    path = summary_path(paper_name)
+    if path.exists():
+        return path
+    legacy = legacy_summary_path(paper_name)
+    return legacy if legacy.exists() else path
+
+
+def kb_relative_path(path: pathlib.Path) -> str:
+    return str(path.relative_to(summaries_dir())).replace('\\', '/')
+
+
+def safe_summary_file(name: str) -> pathlib.Path:
+    rel = pathlib.PurePosixPath(str(name).replace('\\', '/'))
+    parts = [p for p in rel.parts if p not in ('', '.', '..')]
+    if not parts or pathlib.PurePosixPath(parts[-1]).suffix.lower() != '.md':
+        raise ValueError('invalid knowledge base file')
+    path = summaries_dir().joinpath(*parts)
+    root = summaries_dir().resolve()
+    resolved = path.resolve()
+    if root not in (resolved, *resolved.parents):
+        raise ValueError('invalid knowledge base file')
+    return path
+
+
+def summary_folder_path(folder_name: str) -> pathlib.Path:
+    rel = pathlib.PurePosixPath(str(folder_name).replace('\\', '/'))
+    parts = [p for p in rel.parts if p not in ('', '.', '..')]
+    return summaries_dir().joinpath(*parts) if parts else summaries_dir()
+
+
+def move_summary_record(old_paper_name: str, new_paper_name: str) -> None:
+    old_path = existing_summary_path(old_paper_name)
+    new_path = summary_path(new_paper_name)
+    if not old_path.exists() or old_path == new_path:
+        return
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    if new_path.exists():
+        return
+    old_path.rename(new_path)
+    parent = old_path.parent
+    while parent != summaries_dir() and parent.exists() and not any(parent.iterdir()):
+        parent.rmdir()
+        parent = parent.parent
+
+
+def move_summary_folder(old_folder_name: str, new_folder_name: str) -> None:
+    old_path = summary_folder_path(old_folder_name)
+    new_path = summary_folder_path(new_folder_name)
+    if not old_path.exists() or old_path == new_path:
+        return
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    if new_path.exists():
+        return
+    old_path.rename(new_path)
 
 
 def normalize_summary_message(msg: dict) -> dict:
@@ -471,9 +538,12 @@ def api_file_rename():
     old_path = pdf_dir / old
     new_path = old_path.parent / new_name
     old_path.rename(new_path)
+    new_rel = str(new_path.relative_to(pdf_dir)).replace('\\', '/')
     if new_path.is_file():
-        new_rel = str(new_path.relative_to(pdf_dir)).replace('\\', '/')
         move_chat_history(old, new_rel)
+        move_summary_record(old, new_rel)
+    elif new_path.is_dir():
+        move_summary_folder(old, new_rel)
     return jsonify({'ok': True})
 
 
@@ -495,6 +565,7 @@ def api_file_move():
     src.rename(dest)
     new_rel = str(dest.relative_to(pdf_dir)).replace('\\', '/')
     move_chat_history(request.json['src'], new_rel)
+    move_summary_record(request.json['src'], new_rel)
     return jsonify({'ok': True})
 
 
@@ -647,7 +718,7 @@ def api_summary_records():
     paper_name = request.args.get('paper_name', '').strip()
     if not paper_name:
         return jsonify({'paper_name': '', 'records': []})
-    md_path = summary_path(paper_name)
+    md_path = existing_summary_path(paper_name)
     return jsonify({'paper_name': paper_name, 'records': parse_summary_records(md_path)})
 
 
@@ -659,16 +730,22 @@ def api_summary_save():
 
     summaries_dir().mkdir(parents=True, exist_ok=True)
     md_path = summary_path(paper_name)
+    legacy_path = legacy_summary_path(paper_name)
     content = build_summary_markdown(messages)
 
     if content:
+        md_path.parent.mkdir(parents=True, exist_ok=True)
         md_path.write_text(content, encoding='utf-8')
+        if legacy_path != md_path and legacy_path.exists():
+            legacy_path.unlink()
     elif md_path.exists():
         md_path.unlink()
+    elif legacy_path != md_path and legacy_path.exists():
+        legacy_path.unlink()
 
     return jsonify({
         'ok': True,
-        'file': f'{pathlib.Path(paper_name).stem}.md',
+        'file': kb_relative_path(md_path),
         'records': parse_summary_records(md_path),
     })
 
@@ -708,17 +785,31 @@ def api_summary_save():
 def api_kb():
     if not summaries_dir().exists():
         return jsonify([])
-    files = sorted(summaries_dir().glob('*.md'), key=lambda p: p.stat().st_mtime, reverse=True)
-    return jsonify([{'name': f.name, 'mtime': f.stat().st_mtime} for f in files])
+    files = sorted(summaries_dir().rglob('*.md'), key=lambda p: (str(p.parent), p.name.lower()))
+    return jsonify([{
+        'name': kb_relative_path(f),
+        'display': f.stem,
+        'folder': str(f.parent.relative_to(summaries_dir())).replace('\\', '/') if f.parent != summaries_dir() else '',
+        'mtime': f.stat().st_mtime,
+    } for f in files])
 
 
 @app.route('/api/kb/<path:name>', methods=['GET', 'DELETE'])
 def api_kb_file(name):
-    path = summaries_dir() / name
+    try:
+        path = safe_summary_file(name)
+    except ValueError:
+        return jsonify({'error': 'invalid file'}), 400
     if request.method == 'DELETE':
         if path.exists():
             path.unlink()
+            parent = path.parent
+            while parent != summaries_dir() and parent.exists() and not any(parent.iterdir()):
+                parent.rmdir()
+                parent = parent.parent
         return jsonify({'ok': True})
+    if not path.exists():
+        return jsonify({'error': 'not found'}), 404
     return path.read_text(encoding='utf-8'), 200, {'Content-Type': 'text/plain; charset=utf-8'}
 
 
@@ -728,13 +819,13 @@ def api_kb_search():
     if not q or not summaries_dir().exists():
         return jsonify([])
     results = []
-    for md in summaries_dir().glob('*.md'):
+    for md in summaries_dir().rglob('*.md'):
         text = md.read_text(encoding='utf-8')
         lower = text.lower()
         if q in lower:
             idx = lower.index(q)
             snippet = text[max(0, idx - 80):idx + 160].replace('\n', ' ')
-            results.append({'file': md.name, 'snippet': snippet})
+            results.append({'file': kb_relative_path(md), 'snippet': snippet})
     return jsonify(results)
 
 
@@ -746,7 +837,7 @@ def api_kb_chat():
 
     context_parts = []
     if summaries_dir().exists():
-        all_mds = sorted(summaries_dir().glob('*.md'), key=lambda p: p.stat().st_mtime, reverse=True)
+        all_mds = sorted(summaries_dir().rglob('*.md'), key=lambda p: p.stat().st_mtime, reverse=True)
         q = query.lower()
         # keyword-matching first
         for md in all_mds:

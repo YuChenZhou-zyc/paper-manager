@@ -653,9 +653,36 @@ function normalizeParenthesizedMath(content) {
   return output;
 }
 
+function normalizeMixedMathLines(content) {
+  return String(content || '').split('\n').map(line => {
+    const indentMatch = line.match(/^(\s*)/);
+    const indent = indentMatch ? indentMatch[1] : '';
+    const body = line.slice(indent.length).trim();
+    if (!body || body.startsWith('|') || body.startsWith('```')) return line;
+
+    const dollarPositions = [];
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === '$' && !isEscaped(body, i)) dollarPositions.push(i);
+    }
+    if (dollarPositions.length !== 2) return line;
+
+    const first = dollarPositions[0];
+    const second = dollarPositions[1];
+    const before = body.slice(0, first).trim();
+    const inside = body.slice(first + 1, second).trim();
+    const after = body.slice(second + 1).trim();
+    const merged = `${before} ${inside} ${after}`.trim().replace(/\s+/g, ' ');
+    const formulaLikeLine = before && inside && after && looksLikeLatex(merged) && /^[A-Za-z\\{}\^_\s\d=+\-*/(),.]+/.test(before);
+    const trailingMath = /\\[a-zA-Z]+|[_^{}=<>]|\\mathbb|\\in|\\times/.test(after);
+
+    if (!formulaLikeLine || !trailingMath) return line;
+    return `${indent}$$\n${merged}\n${indent}$$`;
+  }).join('\n');
+}
+
 function normalizeMarkdownMath(content) {
   if (!content) return '';
-  return normalizeParenthesizedMath(content)
+  return normalizeMixedMathLines(normalizeParenthesizedMath(content))
     .replace(/(^|\n)([ \t]*)\[\s*([\s\S]*?\\[a-zA-Z]+[\s\S]*?)\s*\](?=\s*(?:\n|$))/g, (match, prefix, indent, body) => {
       const formula = body.trim();
       return looksLikeLatex(formula) ? `${prefix}${indent}$$\n${formula}\n$$` : match;
@@ -666,9 +693,132 @@ function normalizeMarkdownMath(content) {
     });
 }
 
+const markdownRenderer = window.markdownit({
+  html: false,
+  linkify: true,
+  typographer: false,
+  breaks: false,
+});
+
+function isEscaped(text, index) {
+  let slashCount = 0;
+  let i = index - 1;
+  while (i >= 0 && text[i] === '\\') {
+    slashCount++;
+    i--;
+  }
+  return slashCount % 2 === 1;
+}
+
+function findClosingDelimiter(text, start, delimiter) {
+  let i = start;
+  while (i < text.length) {
+    if (text.startsWith(delimiter, i) && !isEscaped(text, i)) return i;
+    i++;
+  }
+  return -1;
+}
+
+function normalizeLatexFormula(formula) {
+  return String(formula || '')
+    .trim()
+    .replace(/\\hat\{([^{}]+)\}([A-Za-z])\b/g, '\\hat{$1}_$2')
+    .replace(/\\text\{([^{}]+)\}\s*\{\s*\\text\{([^{}]+)\}\s*\}/g, '\\text{$1}_{\\text{$2}}')
+    .replace(/\\mathrm\{([^{}]+)\}\s*\{\s*\\mathrm\{([^{}]+)\}\s*\}/g, '\\mathrm{$1}_{\\mathrm{$2}}');
+}
+
+function escapeHtml(text) {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function extractMathSegments(markdown) {
+  const segments = [];
+  let output = '';
+  let i = 0;
+  while (i < markdown.length) {
+    const token = `@@PAPERAPP_MATH_${segments.length}@@`;
+
+    if (markdown.startsWith('$$', i) && !isEscaped(markdown, i)) {
+      const end = findClosingDelimiter(markdown, i + 2, '$$');
+      if (end >= 0) {
+        segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 2, end)), display: true });
+        output += `\n\n${token}\n\n`;
+        i = end + 2;
+        continue;
+      }
+    }
+
+    if (markdown.startsWith('\\[', i) && !isEscaped(markdown, i)) {
+      const end = findClosingDelimiter(markdown, i + 2, '\\]');
+      if (end >= 0) {
+        segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 2, end)), display: true });
+        output += `\n\n${token}\n\n`;
+        i = end + 2;
+        continue;
+      }
+    }
+
+    if (markdown.startsWith('\\(', i) && !isEscaped(markdown, i)) {
+      const end = findClosingDelimiter(markdown, i + 2, '\\)');
+      if (end >= 0) {
+        segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 2, end)), display: false });
+        output += token;
+        i = end + 2;
+        continue;
+      }
+    }
+
+    if (markdown[i] === '$' && markdown[i + 1] !== '$' && !isEscaped(markdown, i)) {
+      const next = markdown[i + 1] || '';
+      if (!/\s|\d/.test(next)) {
+        const end = findClosingDelimiter(markdown, i + 1, '$');
+        if (end >= 0 && !/\s/.test(markdown[end - 1] || '')) {
+          segments.push({ token, formula: normalizeLatexFormula(markdown.slice(i + 1, end)), display: false });
+          output += token;
+          i = end + 1;
+          continue;
+        }
+      }
+    }
+
+    output += markdown[i];
+    i++;
+  }
+  return { markdown: output, segments };
+}
+
+function renderKatexSegment(segment) {
+  try {
+    return katex.renderToString(segment.formula, {
+      displayMode: segment.display,
+      throwOnError: false,
+      strict: 'ignore',
+      trust: false,
+    });
+  } catch (err) {
+    const escaped = escapeHtml(segment.formula);
+    return segment.display ? `<pre><code>${escaped}</code></pre>` : `<code>${escaped}</code>`;
+  }
+}
+
 function renderMarkdownContent(element, content) {
-  element.innerHTML = marked.parse(normalizeMarkdownMath(content));
-  renderMathInElement(element, { delimiters: mathDelimiters, throwOnError: false });
+  const normalized = normalizeMarkdownMath(content);
+  const extracted = extractMathSegments(normalized);
+  let html = markdownRenderer.render(extracted.markdown);
+  extracted.segments.forEach(segment => {
+    const rendered = renderKatexSegment(segment);
+    html = html
+      .replace(`<p>${segment.token}</p>`, rendered)
+      .replace(`<p>${segment.token}\n</p>`, rendered)
+      .split(segment.token).join(rendered);
+  });
+  element.classList.add('vscode-markdown');
+  element.innerHTML = html;
 }
 
 window.renderMarkdownContent = renderMarkdownContent;

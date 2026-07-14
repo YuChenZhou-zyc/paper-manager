@@ -17,7 +17,9 @@
 
 **环境要求**：Python 3.10+
 
-```bash
+```bash 
+conda create -n paperapp python=3.11 -y
+conda activate paperapp
 pip install -r requirements.txt
 python main.py
 ```
