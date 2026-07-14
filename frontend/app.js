@@ -408,14 +408,42 @@ function bindUI() {
 
 async function openSettings() {
   const cfg = await fetch('/api/config/full').then(r => r.json());
+  ensureThinkingModeControl();
   document.getElementById('cfg-workspace').value = cfg.workspace || '';
   document.getElementById('cfg-git-remote').value = cfg.git_remote || '';
   document.getElementById('cfg-api-base').value = cfg.api_base || '';
   document.getElementById('cfg-api-key').value = cfg.api_key || '';
   document.getElementById('cfg-model').value = cfg.model || '';
+  document.getElementById('cfg-thinking-mode').value = cfg.thinking_mode || 'disabled';
   document.getElementById('cfg-prompt').value = cfg.summarize_prompt || '';
   document.getElementById('modal-settings').style.display = 'flex';
   refreshSyncStatus();
+}
+
+function ensureThinkingModeControl() {
+  if (document.getElementById('cfg-thinking-mode')) return;
+  const modelInput = document.getElementById('cfg-model');
+  const modelLabel = modelInput?.closest('label');
+  const promptInput = document.getElementById('cfg-prompt');
+  const promptLabel = promptInput?.closest('label');
+  if (!modelLabel || !promptLabel) return;
+
+  const label = document.createElement('label');
+  label.textContent = '思考模式';
+  const select = document.createElement('select');
+  select.id = 'cfg-thinking-mode';
+  [
+    ['disabled', '关闭'],
+    ['high', '开启（high）'],
+    ['max', '开启（max）'],
+  ].forEach(([value, text]) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = text;
+    select.appendChild(option);
+  });
+  label.appendChild(select);
+  promptLabel.parentNode.insertBefore(label, promptLabel);
 }
 
 function renderSyncStatus(data, logs = []) {
@@ -495,6 +523,7 @@ async function saveSettings() {
       api_base: document.getElementById('cfg-api-base').value.trim(),
       api_key: document.getElementById('cfg-api-key').value.trim(),
       model: document.getElementById('cfg-model').value.trim(),
+      thinking_mode: document.getElementById('cfg-thinking-mode')?.value || 'disabled',
       git_remote: document.getElementById('cfg-git-remote').value.trim(),
       summarize_prompt: document.getElementById('cfg-prompt').value,
     }),

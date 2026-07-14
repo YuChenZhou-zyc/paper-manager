@@ -70,6 +70,7 @@ DEFAULTS = {
     'api_base': 'https://api.openai.com/v1',
     'api_key': '',
     'model': 'gpt-4o',
+    'thinking_mode': 'disabled',
     'summarize_prompt': DEFAULT_SUMMARIZE_PROMPT,
     'git_remote': '',
 }

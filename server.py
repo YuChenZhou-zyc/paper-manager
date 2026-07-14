@@ -24,6 +24,25 @@ def summaries_dir() -> pathlib.Path:
     return workspace() / 'summaries'
 
 
+def model_request_options(cfg: dict) -> dict:
+    mode = str(cfg.get('thinking_mode') or 'disabled').strip().lower()
+    if mode not in ('disabled', 'high', 'max'):
+        mode = 'disabled'
+
+    base = str(cfg.get('api_base') or '').lower()
+    model = str(cfg.get('model') or '').lower()
+    is_deepseek = 'deepseek' in base or 'deepseek' in model
+    if not is_deepseek:
+        return {}
+
+    if mode == 'disabled':
+        return {'extra_body': {'thinking': {'type': 'disabled'}}}
+    return {
+        'reasoning_effort': mode,
+        'extra_body': {'thinking': {'type': 'enabled'}},
+    }
+
+
 SUMMARY_RECORD_START = '<!-- paperapp-summary-record '
 SUMMARY_RECORD_END = '<!-- /paperapp-summary-record -->'
 LEGACY_SUMMARY_ID = '__legacy_summary__'
@@ -698,6 +717,7 @@ def api_chat():
                 model=cfg['model'],
                 messages=send_messages,
                 stream=True,
+                **model_request_options(cfg),
             )
             for chunk in stream:
                 delta = chunk.choices[0].delta.content or ''
@@ -864,7 +884,11 @@ def api_kb_chat():
     def generate():
         try:
             stream = client.chat.completions.create(
-                model=cfg['model'], messages=send_messages, stream=True)
+                model=cfg['model'],
+                messages=send_messages,
+                stream=True,
+                **model_request_options(cfg),
+            )
             for chunk in stream:
                 delta = chunk.choices[0].delta.content or ''
                 if delta:
