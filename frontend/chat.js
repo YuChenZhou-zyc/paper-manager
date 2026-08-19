@@ -261,7 +261,7 @@ async function sendMessage(content, isSummary = false) {
       onContent: currentContent => {
         assistantMsg.content = currentContent;
         if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
-          window.updateMessageDOM?.(assistantMsg.id, currentContent, { pending: true });
+          window.updateMessageDOM?.(assistantMsg.id, currentContent, { pending: true, streaming: true });
         }
       },
       onError: errorText => {
@@ -322,7 +322,7 @@ async function regeneratePaperMessage(messageId) {
       onContent: currentContent => {
         assistantMsg.content = currentContent;
         if (window.appState.currentPaper === paper && window.appState.currentChatSessionId === sessionId) {
-          window.updateMessageDOM?.(assistantMsg.id, currentContent, { pending: true });
+          window.updateMessageDOM?.(assistantMsg.id, currentContent, { pending: true, streaming: true });
         }
       },
       onError: errorText => {

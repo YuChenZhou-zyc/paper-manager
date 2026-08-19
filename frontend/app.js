@@ -919,13 +919,18 @@ function getReasoningPanel(bubble, create = false) {
   return panel;
 }
 
-function updateReasoningPanel(bubble, reasoning) {
-  const text = String(reasoning || '').trim();
+function updateReasoningPanel(bubble, reasoning, render = true) {
+  const text = String(reasoning || '');
   if (!text) return;
   const panel = getReasoningPanel(bubble, true);
   if (!panel) return;
   const content = panel.querySelector('.reasoning-content');
-  renderMarkdownContent(content, text);
+  content.dataset.rawContent = text;
+  if (render) {
+    renderMarkdownContent(content, text);
+  } else {
+    content.textContent = text;
+  }
 }
 
 function appendMessageDOM(role, content, options = {}) {
@@ -986,11 +991,13 @@ function updateMessageDOM(messageId, content, options = {}) {
   const msg = [...document.querySelectorAll('#messages .msg')].find(el => el.dataset.id === messageId);
   const bubble = msg?.querySelector('.bubble');
   if (!bubble) return;
-  const { pending = false, error = null, reasoning = null } = options;
-  if (reasoning) updateReasoningPanel(bubble, reasoning);
+  const { pending = false, error = null, reasoning = null, streaming = false } = options;
+  if (reasoning) updateReasoningPanel(bubble, reasoning, !streaming);
   bubble.dataset.rawContent = content || '';
   if (error && !content) {
     bubble.textContent = error;
+  } else if (streaming) {
+    bubble.textContent = content || '';
   } else {
     renderMarkdownContent(bubble, content || '');
     if (error) {
@@ -1048,14 +1055,14 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
           }
           if (data.reasoning) {
             fullReasoning += data.reasoning;
-            updateReasoningPanel(bubble, fullReasoning);
+            updateReasoningPanel(bubble, fullReasoning, false);
             options.onReasoning?.(fullReasoning, data.reasoning);
           }
           if (data.content) {
             bubble.classList.remove('loading-dots');
             fullContent += data.content;
             bubble.dataset.rawContent = fullContent;
-            renderMarkdownContent(bubble, fullContent);
+            bubble.textContent = fullContent;
             options.onContent?.(fullContent, data.content);
           }
         } catch {}
@@ -1077,6 +1084,8 @@ async function streamChat(endpoint, payload, isSummary = false, options = {}) {
   } finally {
     bubble.classList.remove('loading-dots');
   }
+  if (fullReasoning) updateReasoningPanel(bubble, fullReasoning, true);
+  renderMarkdownContent(bubble, fullContent || '');
   return { content: fullContent, error: null };
 }
 

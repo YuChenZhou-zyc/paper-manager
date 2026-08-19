@@ -14,6 +14,7 @@ app = Flask(__name__, static_folder='frontend', static_url_path='')
 
 _parse_status: dict[str, str] = {}  # name -> 'parsing' | 'done' | 'error'
 _parse_lock = threading.Lock()
+LLM_REQUEST_TIMEOUT_SECONDS = 180.0
 
 
 def workspace() -> pathlib.Path:
@@ -708,7 +709,12 @@ def api_chat():
     include_paper = data.get('include_paper', False)
 
     cfg = config.load()
-    client = OpenAI(base_url=cfg['api_base'], api_key=cfg['api_key'])
+    client = OpenAI(
+        base_url=cfg['api_base'],
+        api_key=cfg['api_key'],
+        timeout=LLM_REQUEST_TIMEOUT_SECONDS,
+        max_retries=0,
+    )
 
     send_messages = list(messages)
     if include_paper and paper_name:
@@ -885,7 +891,12 @@ def api_kb_chat():
                 context_parts.append(f'### {md.stem}\n{md.read_text(encoding="utf-8")[:4000]}')
 
     cfg = config.load()
-    client = OpenAI(base_url=cfg['api_base'], api_key=cfg['api_key'])
+    client = OpenAI(
+        base_url=cfg['api_base'],
+        api_key=cfg['api_key'],
+        timeout=LLM_REQUEST_TIMEOUT_SECONDS,
+        max_retries=0,
+    )
 
     send_messages = list(messages)
     if context_parts:
