@@ -71,6 +71,7 @@ DEFAULTS = {
     'api_key': '',
     'model': 'gpt-4o',
     'thinking_mode': 'disabled',
+    'chat_font_size': 13,
     'summarize_prompt': DEFAULT_SUMMARIZE_PROMPT,
     'git_remote': '',
 }

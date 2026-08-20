@@ -158,6 +158,7 @@ function initCtxMenu() {
 async function init() {
   initCtxMenu();
   state.config = await fetch('/api/config/full').then(r => r.json());
+  applyChatFontSize(state.config.chat_font_size);
   if (!state.config.workspace) {
     document.getElementById('modal-setup').style.display = 'flex';
   } else {
@@ -409,15 +410,51 @@ function bindUI() {
 async function openSettings() {
   const cfg = await fetch('/api/config/full').then(r => r.json());
   ensureThinkingModeControl();
+  ensureChatFontSizeControl();
   document.getElementById('cfg-workspace').value = cfg.workspace || '';
   document.getElementById('cfg-git-remote').value = cfg.git_remote || '';
   document.getElementById('cfg-api-base').value = cfg.api_base || '';
   document.getElementById('cfg-api-key').value = cfg.api_key || '';
   document.getElementById('cfg-model').value = cfg.model || '';
   document.getElementById('cfg-thinking-mode').value = cfg.thinking_mode || 'disabled';
+  document.getElementById('cfg-chat-font-size').value = String(normalizeChatFontSize(cfg.chat_font_size));
   document.getElementById('cfg-prompt').value = cfg.summarize_prompt || '';
   document.getElementById('modal-settings').style.display = 'flex';
   refreshSyncStatus();
+}
+
+function normalizeChatFontSize(value) {
+  const size = Number.parseInt(value, 10);
+  return Number.isFinite(size) ? Math.min(18, Math.max(12, size)) : 13;
+}
+
+function applyChatFontSize(value) {
+  const size = normalizeChatFontSize(value);
+  document.documentElement.style.setProperty('--chat-font-size', `${size}px`);
+  return size;
+}
+
+function ensureChatFontSizeControl() {
+  if (document.getElementById('cfg-chat-font-size')) return;
+  const modelInput = document.getElementById('cfg-model');
+  const modelLabel = modelInput?.closest('label');
+  const promptInput = document.getElementById('cfg-prompt');
+  const promptLabel = promptInput?.closest('label');
+  if (!modelLabel || !promptLabel) return;
+
+  const label = document.createElement('label');
+  label.textContent = '聊天字号';
+  const select = document.createElement('select');
+  select.id = 'cfg-chat-font-size';
+  for (let size = 12; size <= 18; size++) {
+    const option = document.createElement('option');
+    option.value = String(size);
+    option.textContent = `${size}px`;
+    select.appendChild(option);
+  }
+  select.addEventListener('change', () => applyChatFontSize(select.value));
+  label.appendChild(select);
+  promptLabel.parentNode.insertBefore(label, promptLabel);
 }
 
 function ensureThinkingModeControl() {
@@ -524,6 +561,7 @@ async function saveSettings() {
       api_key: document.getElementById('cfg-api-key').value.trim(),
       model: document.getElementById('cfg-model').value.trim(),
       thinking_mode: document.getElementById('cfg-thinking-mode')?.value || 'disabled',
+      chat_font_size: applyChatFontSize(document.getElementById('cfg-chat-font-size')?.value),
       git_remote: document.getElementById('cfg-git-remote').value.trim(),
       summarize_prompt: document.getElementById('cfg-prompt').value,
     }),
