@@ -35,8 +35,6 @@ const pdfViewer = (() => {
     parseStatus.textContent = '';
     frame = document.createElement('iframe');
     frame.src = currentSrc;
-    // Keep PDF navigation inside the viewer; do not allow links to navigate the app or open popups.
-    frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.style.cssText = 'width:100%;height:100%;border:none;display:block;';
     container.appendChild(frame);
     setBackEnabled(true);
