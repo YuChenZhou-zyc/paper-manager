@@ -827,6 +827,10 @@ function stripUnescapedDollars(text) {
 function normalizeLatexFormula(formula) {
   return stripUnescapedDollars(String(formula || ''))
     .trim()
+    // Models sometimes omit the delimiter after \left/\right, e.g. \left\sum ... \right =.
+    .replace(/\\left\s*(\\(?:sum|prod|int|gamma|epsilon|varepsilon|mathbb|mathbf|mathrm|text|operatorname|hat|tilde|bar|overline|underline|frac)\b)/g,
+      (_, command) => `\\left[ ${command}`)
+    .replace(/\\right\s*(?=[=,.;:!?]|$)/g, '\\right]')
     .replace(/\\hat\{([^{}]+)\}([A-Za-z])\b/g, '\\hat{$1}_$2')
     .replace(/\\text\{([^{}]+)\}\s*\{\s*\\text\{([^{}]+)\}\s*\}/g, '\\text{$1}_{\\text{$2}}')
     .replace(/\\mathrm\{([^{}]+)\}\s*\{\s*\\mathrm\{([^{}]+)\}\s*\}/g, '\\mathrm{$1}_{\\mathrm{$2}}');
