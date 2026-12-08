@@ -232,6 +232,7 @@ export function createLibrary(settings) {
         await fsp.rename(oldHistory, newHistory)
       }
     }
+    await moveChatSessionKey(oldPaper, newPaper)
     await pruneEmptySummaryDirs()
   }
 
@@ -264,6 +265,78 @@ export function createLibrary(settings) {
       return removedAny
     }
     await clean(summariesDir())
+  }
+
+  // ── paper chat sessions ─────────────────────────────────────────────────────
+  // Each paper can own one dedicated DSH session id; the map lives in the
+  // gitignored .cache directory and follows renames and moves.
+
+  /** The chat-session map file path. */
+  const chatSessionsPath = () => path.join(cacheDir(), 'paper-sessions.json')
+
+  /** Read the paper → session id map (empty when absent or unreadable). */
+  const readChatSessions = async () => {
+    const raw = await fsp.readFile(chatSessionsPath(), 'utf8').catch(() => null)
+    if (raw === null) return {}
+    try {
+      const data = JSON.parse(raw)
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) return {}
+      const map = {}
+      for (const [paper, sessionId] of Object.entries(data)) {
+        if (typeof sessionId === 'string' && sessionId.length > 0) map[paper] = sessionId
+      }
+      return map
+    } catch {
+      return {}
+    }
+  }
+
+  /** Write the whole paper → session id map. */
+  const writeChatSessions = async (map) => {
+    await fsp.mkdir(cacheDir(), { recursive: true })
+    await fsp.writeFile(chatSessionsPath(), JSON.stringify(map, null, 2), 'utf8')
+  }
+
+  /** Set (or clear, with an empty id) one paper's dedicated chat session. */
+  const setChatSession = async (paperName, sessionId) => {
+    await ensureWorkspace()
+    const key = String(paperName ?? '').replace(/\\/g, '/')
+    if (key.length === 0) throw new Error('paper must be a non-empty string')
+    const map = await readChatSessions()
+    if (typeof sessionId === 'string' && sessionId.length > 0) map[key] = sessionId
+    else delete map[key]
+    await writeChatSessions(map)
+    return { paper: key, sessionId: map[key] ?? null }
+  }
+
+  /** Move mapping keys when a paper or folder is renamed/moved. */
+  const moveChatSessionKey = async (from, to) => {
+    const map = await readChatSessions()
+    let changed = false
+    for (const key of Object.keys(map)) {
+      let next = null
+      if (key === from) next = to
+      else if (key.startsWith(`${from}/`)) next = `${to}/${key.slice(from.length + 1)}`
+      if (next !== null && next !== key) {
+        map[next] = map[key]
+        delete map[key]
+        changed = true
+      }
+    }
+    if (changed) await writeChatSessions(map)
+  }
+
+  /** Drop mapping keys for a deleted paper or folder (the sessions stay). */
+  const removeChatSessionKeys = async (target) => {
+    const map = await readChatSessions()
+    let changed = false
+    for (const key of Object.keys(map)) {
+      if (key === target || key.startsWith(`${target}/`)) {
+        delete map[key]
+        changed = true
+      }
+    }
+    if (changed) await writeChatSessions(map)
   }
 
   /**
@@ -479,7 +552,10 @@ export function createLibrary(settings) {
     const newRelative = toPaperName(newPath)
     const isFile = (await fsp.stat(newPath)).isFile()
     if (isFile) await movePaperSidecars(from, newRelative)
-    else await moveSummaryFolder(from, newRelative)
+    else {
+      await moveSummaryFolder(from, newRelative)
+      await moveChatSessionKey(from, newRelative)
+    }
     return newRelative
   }
 
@@ -503,7 +579,7 @@ export function createLibrary(settings) {
     return newRelative
   }
 
-  /** Delete one paper or folder under PDFs (the note is kept). */
+  /** Delete one paper or folder under PDFs (the note and chat sessions are kept). */
   const deleteEntry = async (target) => {
     if (workspace() === null) throw new Error('workspace not set')
     const targetPath = under(pdfsDir(), target)
@@ -511,6 +587,7 @@ export function createLibrary(settings) {
     if (stat === null) throw new Error(`not found: ${target}`)
     if (targetPath.toLowerCase() === pdfsDir().toLowerCase()) throw new Error('refusing to delete PDFs root')
     await fsp.rm(targetPath, { recursive: true, force: true })
+    await removeChatSessionKeys(target)
     return true
   }
 
@@ -645,13 +722,16 @@ export function createLibrary(settings) {
 
   /** Whole-library snapshot for the panel. */
   const state = async () => {
-    const [papers, notes, git] = await Promise.all([listPapers(), listNotes(), gitStatus()])
+    const [papers, notes, git, chatSessions] = await Promise.all([
+      listPapers(), listNotes(), gitStatus(), readChatSessions(),
+    ])
     return {
       workspace: workspace(),
       folders: papers.folders,
       papers: papers.papers,
       notes,
       git,
+      chatSessions,
     }
   }
 
@@ -684,6 +764,8 @@ export function createLibrary(settings) {
     gitStatus,
     gitSync,
     state,
+    setChatSession,
+    readChatSessions,
     persistLegacyWorkspace,
     readPaperappConfig,
   }

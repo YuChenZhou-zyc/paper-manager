@@ -2,8 +2,14 @@
 
 将「论文管理助手」改造为 DSH 插件：一个论文工作区，两种使用方式——
 
-- **论文库面板**：DSH 侧边栏新增「论文库」图标，点击打开中央面板。可浏览论文和精读笔记、下载 arXiv 论文、重命名/移动/删除、在资源管理器中显示、预览 PDF、搜索知识库、Git 同步、设置工作区。
-- **paper_library 工具**：在任意 DSH 对话中直接指挥论文管理。典型精读流程：`list` → `read`（或 AI 自行读 PDF）→ `reading_prompt` → 生成笔记 → `save_note`。面板上的「让 AI 精读」按钮会复制一条精读指令，粘贴到对话即可。
+- **论文库面板**：DSH 侧边栏新增「论文库」图标，点击打开中央面板。布局：左侧论文树 + PDF 阅读器，右侧 **DSH 原生对话**。
+  - **每篇论文一段专属对话**：独立于当前工作区会话，记录持久保存（映射存于工作区 `.cache/paper-sessions.json`，随论文重命名/移动自动跟随）。
+  - **就这篇论文提问**：在论文工作区新建专属会话并预填论文上下文（AI 会用 paper_library 工具先读全文），你在右侧对话框直接提问。
+  - **AI 精读**：新建专属会话并预填精读指令（读全文 → 按你的精读模板生成笔记 → save_note 保存）；已有对话时追加精读指令。
+  - 右侧可切换「对话 / 笔记」；笔记渲染为 Markdown。
+  - 布局：论文列表可折叠（标题行右侧按钮，收起后留窄栏）；PDF 与对话之间的分隔线可拖拽调宽（20%–80%）。
+  - 其他：下载 arXiv 论文、重命名/移动/删除（笔记与会话映射跟随）、在资源管理器中显示、知识库搜索、Git 同步、设置工作区。
+- **paper_library 工具**：在任意 DSH 对话中直接指挥论文管理（list / read / reading_prompt / read_note / save_note / search_notes / download / 文件整理 / git_sync 等）。
 
 ## 工作区
 
@@ -17,7 +23,7 @@
 └── .cache/        原应用解析的全文 Markdown 缓存
 ```
 
-- AI 精读时优先使用 `.cache` 中的全文 Markdown；没有缓存的论文由 AI 用自带能力读取 PDF。
+- AI 精读/问答时优先使用 `.cache` 中的全文 Markdown；没有缓存的论文由 AI 用自带能力读取 PDF。
 - 笔记是整份 Markdown 文件（含 YAML frontmatter），`save_note` 整体覆盖保存。
 - 重命名/移动论文时，对应笔记与聊天记录会一并移动。
 - Git 同步提交 PDFs、summaries、chat_history 并推送到已配置的远端。
@@ -34,10 +40,13 @@
 ## English summary
 
 One paper workspace, two callers: a 论文库 sidebar panel and the `paper_library`
-agent tool share every operation. Papers live in `PDFs/` (nested folders),
-reading notes in `summaries/` (the knowledge base). The agent serves cached
-full-text Markdown from `.cache/` through the read action and reads PDFs
-without a cache itself. Workspace defaults to the old app's choice in
+agent tool share every operation. The panel embeds the **native DSH
+conversation** beside the PDF reader: "Ask about this paper" starts a session
+with the paper context prefilled, and the agent reads the paper through the
+tool before answering. Papers live in `PDFs/` (nested folders), reading notes
+in `summaries/` (the knowledge base). The agent serves cached full-text
+Markdown from `.cache/` through the read action and reads PDFs without a cache
+itself. Workspace defaults to the old app's choice in
 `~/.paperapp/config.json`. Files are only read and written inside the
 workspace; arXiv downloads fetch arxiv.org; Git sync pushes to the
 workspace's configured remote.

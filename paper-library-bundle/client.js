@@ -83,6 +83,20 @@ window.__ModuleLoader__.load({
         copyPrompt: '让 AI 精读',
         copyPromptDone: '已复制精读指令，粘贴到 DSH 对话即可',
         askAiPrompt: '请精读论文 {paper}：通读全文后，按照我的精读模板生成笔记，并用 paper_library 工具保存。',
+        askPaper: '就这篇论文提问',
+        readPaper: 'AI 精读',
+        chatPane: '对话',
+        notePane: '笔记',
+        noSessionTitle: '当前没有会话',
+        noSessionHint: '点击论文操作栏的「就这篇论文提问」开始一段基于论文的对话。',
+        noPaperChatTitle: '这篇论文还没有对话',
+        noPaperChatHint: '每篇论文都有专属的独立对话记录：点击下方按钮开始，之后随时在这里继续。',
+        chatStarted: '已开始论文对话',
+        collapseTree: '折叠论文列表',
+        expandTree: '展开论文列表',
+        resizeDivider: '拖动调整 PDF 与对话的宽度',
+        askDraftPrompt: '我正在阅读论文《{paper}》。请先用 paper_library 工具读取这篇论文的全文，之后基于论文内容回答我的提问。',
+        readDraftPrompt: '请精读论文《{paper}》：先用 paper_library 工具读取全文（read）和精读模板（reading_prompt），按模板生成完整的中文精读笔记，最后用 save_note 保存到知识库。',
         inputRequired: '请填写完整',
       },
       en: {
@@ -147,6 +161,20 @@ window.__ModuleLoader__.load({
         copyPrompt: 'Ask AI to read',
         copyPromptDone: 'Close-reading request copied; paste it into a DSH conversation',
         askAiPrompt: 'Please close-read the paper {paper}: read the full text, produce a note following my reading template, and save it with the paper_library tool.',
+        askPaper: 'Ask about this paper',
+        readPaper: 'AI close-read',
+        chatPane: 'Chat',
+        notePane: 'Note',
+        noSessionTitle: 'No session selected',
+        noSessionHint: 'Use "Ask about this paper" in the paper\'s action bar to start a paper-based conversation.',
+        noPaperChatTitle: 'No conversation for this paper yet',
+        noPaperChatHint: 'Each paper keeps its own dedicated conversation: start one below and continue it here anytime.',
+        chatStarted: 'Paper conversation started',
+        collapseTree: 'Collapse the paper list',
+        expandTree: 'Expand the paper list',
+        resizeDivider: 'Drag to resize the PDF and chat panes',
+        askDraftPrompt: 'I am reading the paper "{paper}". Please first read its full text with the paper_library tool, then answer my questions based on the paper.',
+        readDraftPrompt: 'Please close-read the paper "{paper}": read the full text (read) and my reading template (reading_prompt) with the paper_library tool, produce the complete Chinese reading note following the template, and save it with save_note.',
         inputRequired: 'Please fill in the fields',
       },
     }
@@ -166,8 +194,8 @@ window.__ModuleLoader__.load({
 .plw-btn { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--dsw-alias-border-l1); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12.5px; cursor: pointer; white-space: nowrap; }
 .plw-btn:hover { background: var(--dsw-alias-bg-layer-2); }
 .plw-btn:disabled { opacity: 0.55; cursor: default; }
-.plw-btn-primary { border-color: transparent; background: var(--dsw-alias-brand-primary); color: #fff; }
-.plw-btn-primary:hover { filter: brightness(1.08); background: var(--dsw-alias-brand-primary); }
+.plw-btn-primary { border-color: transparent; background: var(--dsw-alias-button-info-fill, #3964fe); color: var(--dsw-alias-label-on-color, #fff); }
+.plw-btn-primary:hover { background: var(--dsw-alias-button-info-hover, #5d84fe); }
 .plw-btn-danger:hover { border-color: var(--dsw-alias-state-error-primary); color: var(--dsw-alias-state-error-primary); }
 .plw-btn-ghost { border-color: transparent; background: transparent; }
 .plw-btn-ghost:hover { background: var(--dsw-alias-bg-layer-2); }
@@ -178,6 +206,8 @@ window.__ModuleLoader__.load({
 .plw-search input { flex: 1; border: none; outline: none; background: transparent; color: var(--dsw-alias-label-primary); font-size: 12.5px; min-width: 0; }
 .plw-body { flex: 1; display: flex; min-height: 0; }
 .plw-side { width: 330px; flex: none; overflow-y: auto; border-right: 1px solid var(--dsw-alias-border-l1); padding: 6px 0 20px; }
+.plw-side-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; padding: 6px 8px 4px 16px; color: var(--dsw-alias-label-secondary); font-size: 12px; flex: none; }
+.plw-side-rail { width: 26px; flex: none; border-right: 1px solid var(--dsw-alias-border-l1); padding-top: 6px; display: flex; justify-content: center; align-items: flex-start; }
 .plw-side-count { padding: 8px 16px 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .plw-row { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; cursor: pointer; min-height: 28px; }
 .plw-row:hover { background: var(--dsw-alias-bg-layer-1); }
@@ -193,11 +223,21 @@ window.__ModuleLoader__.load({
 .plw-paperhead { padding: 14px 20px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex: none; }
 .plw-papername { font-size: 14px; font-weight: 600; word-break: break-all; margin-bottom: 6px; }
 .plw-paperbar { display: flex; gap: 8px; flex-wrap: wrap; }
-.plw-split { display: flex; min-height: 0; align-items: stretch; }
-.plw-pdfpane { flex: 1.25; min-width: 0; border-right: 1px solid var(--dsw-alias-border-l1); display: flex; flex-direction: column; }
+.plw-split { display: flex; min-height: 0; align-items: stretch; flex: 1; }
+.plw-pdfpane { flex: none; min-width: 220px; display: flex; flex-direction: column; }
 .plw-pdfpane iframe { flex: 1; width: 100%; border: none; background: var(--dsw-alias-bg-layer-2); }
 .plw-pdfbar { display: flex; align-items: center; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); color: var(--dsw-alias-label-secondary); font-size: 11.5px; flex: none; }
-.plw-notepane { flex: 1; min-width: 0; overflow-y: auto; }
+.plw-divider { flex: none; width: 7px; cursor: col-resize; background: transparent; position: relative; touch-action: none; }
+.plw-divider::before { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: var(--dsw-alias-border-l1); }
+.plw-divider::after { content: ''; position: absolute; inset: 0 -4px; }
+.plw-divider:hover, .plw-divider[data-resizing='true'] { background: var(--dsw-alias-interactive-bg-hover); }
+.plw-notepane { flex: 1.2; min-width: 320px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.plw-chatpane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.plw-chatbody { flex: 1; display: flex; width: 100%; min-width: 0; min-height: 0; }
+.plw-panebar { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex: none; }
+.plw-tab { padding: 3px 10px; border-radius: 6px; border: none; background: transparent; color: var(--dsw-alias-label-secondary); font-size: 12px; cursor: pointer; }
+.plw-tab:hover { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.plw-tab-active { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
 .plw-note { padding: 14px 24px; }
 .plw-notebody { max-width: 860px; margin: 0 auto; }
 .plw-empty { padding: 60px 24px; text-align: center; color: var(--dsw-alias-label-secondary); }
@@ -295,6 +335,13 @@ window.__ModuleLoader__.load({
       fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
     },
     h('path', { d: open ? 'M6 9l6 6 6-6' : 'M9 6l6 6-6 6' }))
+
+    /** Left/right chevron for the paper-list collapse toggle. */
+    const PanelToggleGlyph = ({ size = 14, collapsed }) => h('svg', {
+      viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
+      fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round',
+    },
+    h('path', { d: collapsed ? 'M9 6l6 6-6 6' : 'M15 6l-6 6 6 6' }))
 
     const MoreGlyph = ({ size = 14 }) => h('svg', {
       viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
@@ -459,10 +506,49 @@ window.__ModuleLoader__.load({
 
     // ── panel ────────────────────────────────────────────────────────────────
 
+    /** Fixed Chat view used by the embedded conversation occurrence (no view tabs). */
+    const FixedChatConversationView = (viewProps) => viewProps.renderSlot('conversation.session', { view: 'chat' })
+
+    /**
+     * The native DSH conversation, embedded in the paper panel's right pane.
+     * Mirrors ui-subagent's sidebar chat: a session-maybe slot entry that
+     * renders the shared `conversation.content` factory in its `embedded`
+     * variant, bound to the currently selected session.
+     * @param props - session-maybe standard props (`sessionId`, `useSession`,
+     * `useConversation`, `useSessions`), the synthesized `t`, `renderFactorySlot`.
+     */
+    function PaperChatPanel(props) {
+      const t = props.t
+      const sessionId = props.sessionId
+      // Maybe-hooks: callable in both session and no-session incarnations.
+      const session = props.useSession === undefined ? undefined : props.useSession((value) => value)
+      const conversation = props.useConversation === undefined ? undefined : props.useConversation((value) => value)
+      const summaryBlank = props.useSessions === undefined ? undefined
+        : props.useSessions((value) => sessionId === undefined ? undefined : value.byId[sessionId]?.blank)
+      if (sessionId === undefined || session === undefined) {
+        return h('div', { className: 'plw-empty' },
+          h('div', { className: 'plw-empty-title' }, t('noSessionTitle')),
+          h('div', null, t('noSessionHint')))
+      }
+      const active = (conversation !== undefined && conversation.activeTargets.size > 0)
+        || (!session.blank && !session.awaitingFirstTurn)
+        || session.running
+      const shellPhase = active ? 'active' : session.promptAttempted ? 'engaging' : 'blank'
+      const settling = shellPhase === 'blank' && session.openState === 'loading' && summaryBlank !== true
+      // Never the hero: a paper chat lands directly in the conversation with
+      // its prefilled draft, skipping the workspace-picker blank state.
+      const hero = false
+      const phase = settling ? 'settling' : 'active'
+      return props.renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, {
+        slots: { views: FixedChatConversationView },
+      })
+    }
+
     /**
      * The 论文库 main panel: library tree on the left, note viewer on the
      * right, search over the knowledge base, arXiv download, and Git sync.
-     * @param props - the synthesized `t` and the injected face.
+     * @param props - the synthesized `t`, the declared child renderer, and the
+     * injected paper-chat action.
      */
     function PaperPanel(props) {
       const t = props.t
@@ -476,8 +562,42 @@ window.__ModuleLoader__.load({
       const [toast, setToast] = useState(null)
       const [busy, setBusy] = useState(false)
       const [syncing, setSyncing] = useState(false)
+      const [pane, setPane] = useState('chat')
+      const [sessionRef, setSessionRef] = useState(undefined)
+      const [treeCollapsed, setTreeCollapsed] = useState(false)
+      const [pdfRatio, setPdfRatio] = useState(0.55)
+      const splitRef = useRef(null)
       const [dialog, setDialog] = useState(null)
       const [menu, setMenu] = useState(null)
+
+      /**
+       * Drag the PDF/chat divider: pointer capture keeps the drag alive over
+       * the PDF iframe, and the ratio clamps to a readable 20–80% band.
+       */
+      const startResize = (event) => {
+        const container = splitRef.current
+        if (container === null || event.button !== 0) return
+        event.preventDefault()
+        const handle = event.currentTarget
+        handle.dataset.resizing = 'true'
+        try { handle.setPointerCapture(event.pointerId) } catch { /* capture is best-effort */ }
+        const onMove = (moveEvent) => {
+          const rect = container.getBoundingClientRect()
+          if (rect.width === 0) return
+          const ratio = (moveEvent.clientX - rect.left) / rect.width
+          setPdfRatio(Math.min(0.8, Math.max(0.2, ratio)))
+        }
+        const onUp = (upEvent) => {
+          delete handle.dataset.resizing
+          try { handle.releasePointerCapture(upEvent.pointerId) } catch { /* already released */ }
+          handle.removeEventListener('pointermove', onMove)
+          handle.removeEventListener('pointerup', onUp)
+          handle.removeEventListener('pointercancel', onUp)
+        }
+        handle.addEventListener('pointermove', onMove)
+        handle.addEventListener('pointerup', onUp)
+        handle.addEventListener('pointercancel', onUp)
+      }
 
       /** Load the library snapshot. */
       const refresh = useCallback(async () => {
@@ -507,6 +627,97 @@ window.__ModuleLoader__.load({
         }, 280)
         return () => { clearTimeout(timer) }
       }, [query])
+
+      // The selected paper's dedicated chat session: retain a reference while
+      // the paper stays selected, so the embedded conversation binds exactly
+      // that session (and the sidebar's current selection never changes it).
+      const selectedPaper = selected?.kind === 'paper' ? selected.name : null
+      const chatSessionId = selectedPaper === null ? null : (state?.chatSessions?.[selectedPaper] ?? null)
+      useEffect(() => {
+        if (chatSessionId === null || props.sessions === undefined) {
+          setSessionRef(undefined)
+          return undefined
+        }
+        let alive = true
+        let released = false
+        let reference
+        try {
+          reference = props.sessions.retain(chatSessionId, { source: 'paperChat' })
+        } catch {
+          setSessionRef(undefined)
+          return undefined
+        }
+        setSessionRef(reference)
+        // A session the Host no longer has (archived-away or deleted) drops
+        // back to the "no conversation yet" placeholder.
+        void reference.ready.then(
+          () => {},
+          () => { if (alive) setSessionRef(undefined) },
+        )
+        return () => {
+          alive = false
+          if (!released) {
+            released = true
+            reference.release()
+          }
+          setSessionRef(undefined)
+        }
+      }, [chatSessionId, props.sessions])
+
+      /**
+       * Start (or continue) this paper's dedicated conversation: create a
+       * session in the paper-library workspace when none exists, prefill its
+       * draft, persist the mapping, and let the retention effect bind the
+       * chat. The library path is registered as one DSH workspace (the create
+       * call is idempotent), so the agent's sandbox covers every paper, note,
+       * and cached extraction.
+       * @param kind - 'ask' (question invitation) or 'read' (close-read note).
+       */
+      const startPaperChat = useCallback(async (kind) => {
+        if (selectedPaper === null || props.sessions === undefined || state === null) return
+        setPane('chat')
+        const paper = selectedPaper
+        const existing = state.chatSessions?.[paper]
+        try {
+          if (existing === undefined) {
+            let workspaceId
+            if (props.workspaces !== undefined) {
+              const workspace = await props.workspaces.create({ path: state.workspace })
+              workspaceId = workspace.workspaceId
+            }
+            const sessionId = await props.sessions.create(
+              workspaceId === undefined ? { cwd: state.workspace } : { workspaceId },
+            )
+            if (props.conversation !== undefined) {
+              await props.sessions.using(sessionId, { source: 'paperChat' }, (reference) => {
+                props.conversation.input.requestDraftInitialization(reference.binding, {
+                  prompt: t(kind === 'read' ? 'readDraftPrompt' : 'askDraftPrompt').replace('{paper}', paper),
+                })
+                return Promise.resolve()
+              })
+            }
+            const saved = await apiPost('/chat-session', { paper, sessionId })
+            setState((current) => ({
+              ...current,
+              chatSessions: { ...(current?.chatSessions ?? {}), [paper]: saved.sessionId },
+            }))
+            setToast(t('chatStarted'))
+          } else if (kind === 'read' && props.conversation !== undefined) {
+            // An existing conversation: append the close-read instruction as
+            // new draft paragraphs, never replacing typed text.
+            await props.sessions.using(existing, { source: 'paperChat' }, (reference) => {
+              props.conversation.input.requestDraftInitialization(reference.binding, {
+                prompt: t('readDraftPrompt').replace('{paper}', paper),
+                whenDraftExists: 'append',
+              })
+              return Promise.resolve()
+            })
+          }
+          setError(null)
+        } catch (chatError) {
+          setError(`${t('operationFailed')}: ${chatError.message}`)
+        }
+      }, [selectedPaper, state, props.sessions, props.conversation, props.workspaces, t])
 
       /** Run one mutating operation, toast its outcome, refresh. */
       const run = useCallback(async (label, task) => {
@@ -682,13 +893,8 @@ window.__ModuleLoader__.load({
         }
         const isPaper = selected.kind === 'paper'
         const displayName = selected.name.split('/').pop().replace(/\.md$/i, '')
-        const askAi = () => {
-          const text = t('askAiPrompt').replace('{paper}', selected.name)
-          void navigator.clipboard?.writeText(text).then(
-            () => { setToast(t('copyPromptDone')) },
-            () => { setToast(text) },
-          )
-        }
+        const askPaper = () => { void startPaperChat('ask') }
+        const readPaper = () => { void startPaperChat('read') }
         if (!isPaper) {
           return h(React.Fragment, null,
             h('div', { className: 'plw-paperhead' },
@@ -703,7 +909,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'plw-paperhead' },
             h('div', { className: 'plw-papername', title: selected.name }, selected.name),
             h('div', { className: 'plw-paperbar' },
-              h('button', { className: 'plw-btn plw-btn-primary', onClick: askAi }, t('copyPrompt')),
+              h('button', { className: 'plw-btn plw-btn-primary', onClick: askPaper }, t('askPaper')),
+              h('button', { className: 'plw-btn', onClick: readPaper }, t('readPaper')),
               h('button', {
                 className: 'plw-btn',
                 onClick: () => { void run(t('done'), () => apiPost('/reveal', { target: selected.name })) },
@@ -720,21 +927,47 @@ window.__ModuleLoader__.load({
                 className: 'plw-btn plw-btn-danger',
                 onClick: () => { setDialog({ type: 'delete', target: selected.name, label: displayName }) },
               }, t('remove')))),
-          h('div', { className: 'plw-split' },
-            h('div', { className: 'plw-pdfpane' },
+          h('div', { className: 'plw-split', ref: splitRef },
+            h('div', { className: 'plw-pdfpane', style: { width: `${Math.round(pdfRatio * 100)}%` } },
               h('div', { className: 'plw-pdfbar' }, `${displayName} · PDF`),
               h('iframe', {
                 src: `paper-library/pdf?name=${encodeURIComponent(selected.name)}`,
                 title: selected.name,
               })),
+            h('div', {
+              className: 'plw-divider', role: 'separator', 'aria-orientation': 'vertical',
+              'aria-label': t('resizeDivider'),
+              onPointerDown: startResize,
+            }),
             h('div', { className: 'plw-notepane' },
-              note === null
-                ? h('div', { className: 'plw-empty' },
-                    h('div', { className: 'plw-empty-title' }, t('noNoteTitle')),
-                    h('div', { style: { marginBottom: 12 } }, t('noNoteHint')),
-                    h('button', { className: 'plw-btn plw-btn-primary', onClick: askAi }, t('copyPrompt')))
-                : h('div', { className: 'plw-note' },
-                  h('div', { className: 'plw-notebody' }, h(MarkdownView, { content: note.content }))))))
+              h('div', { className: 'plw-panebar' },
+                h('button', {
+                  className: `plw-tab${pane === 'chat' ? ' plw-tab-active' : ''}`,
+                  onClick: () => { setPane('chat') },
+                }, t('chatPane')),
+                h('button', {
+                  className: `plw-tab${pane === 'note' ? ' plw-tab-active' : ''}`,
+                  onClick: () => { setPane('note') },
+                }, t('notePane'))),
+              pane === 'chat'
+                ? (sessionRef === undefined
+                    ? h('div', { className: 'plw-scroll' },
+                        h('div', { className: 'plw-empty' },
+                          h('div', { className: 'plw-empty-title' }, t('noPaperChatTitle')),
+                          h('div', { style: { marginBottom: 12 } }, t('noPaperChatHint')),
+                          h('div', { className: 'plw-paperbar', style: { justifyContent: 'center' } },
+                            h('button', { className: 'plw-btn plw-btn-primary', onClick: askPaper }, t('askPaper')),
+                            h('button', { className: 'plw-btn', onClick: readPaper }, t('readPaper')))))
+                    : h('div', { className: 'plw-chatbody' },
+                        h(props.SessionProvider, { session: sessionRef }, props.renderSlot('paper.chat', {}))))
+                : h('div', { className: 'plw-scroll' },
+                  note === null
+                    ? h('div', { className: 'plw-empty' },
+                        h('div', { className: 'plw-empty-title' }, t('noNoteTitle')),
+                        h('div', { style: { marginBottom: 12 } }, t('noNoteHint')),
+                        h('button', { className: 'plw-btn plw-btn-primary', onClick: readPaper }, t('readPaper')))
+                    : h('div', { className: 'plw-note' },
+                      h('div', { className: 'plw-notebody' }, h(MarkdownView, { content: note.content })))))))
       }
 
       /** The dialog area, by open dialog type. */
@@ -901,9 +1134,20 @@ window.__ModuleLoader__.load({
             `${papers.length} ${t('papers')} · ${notes.length} ${t('notes')}`)),
         error === null ? null : h('div', { className: 'plw-error' }, error),
         h('div', { className: 'plw-body' },
-          h('div', { className: 'plw-side' },
-            h('div', { className: 'plw-side-count' }, t('rootFolder')),
-            tree),
+          treeCollapsed
+            ? h('div', { className: 'plw-side-rail' },
+                h('button', {
+                  className: 'plw-iconbtn', title: t('expandTree'), 'aria-label': t('expandTree'),
+                  onClick: () => { setTreeCollapsed(false) },
+                }, h(PanelToggleGlyph, { size: 14, collapsed: true })))
+            : h('div', { className: 'plw-side' },
+                h('div', { className: 'plw-side-head' },
+                  h('span', null, t('rootFolder')),
+                  h('button', {
+                    className: 'plw-iconbtn', title: t('collapseTree'), 'aria-label': t('collapseTree'),
+                    onClick: () => { setTreeCollapsed(true) },
+                  }, h(PanelToggleGlyph, { size: 14, collapsed: false }))),
+                tree),
           h('div', { className: 'plw-main' }, viewer())),
         menuActions(),
         dialogView(),
@@ -917,11 +1161,22 @@ window.__ModuleLoader__.load({
       apply(ctx) {
         const t = ctx.locale.bind(NS)
         ctx.effect(() => ctx.locale.register(NS, DICT), 'paper-library: dictionaries')
+
         ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({
           name: 'main',
           key: PANEL_ID,
           locale: NS,
+          children: { 'paper.chat': { kind: 'single', scope: 'session' } },
+          inject: () => ({
+            sessions: ctx.get('sessions'),
+            conversation: ctx.get('conversation'),
+            workspaces: ctx.get('workspaces'),
+          }),
         }, PaperPanel)), 'paper-library: main panel')
+        ctx.effect(() => ctx.slots.inject('paper.chat', () => ctx.slots.register({
+          name: 'paper.chat',
+          locale: NS,
+        }, PaperChatPanel)), 'paper-library: embedded chat')
         ctx.effect(() => ctx.slots.inject('sidebar.panellist', () => ctx.slots.register({
           name: 'sidebar.panellist',
           id: PANEL_ID,

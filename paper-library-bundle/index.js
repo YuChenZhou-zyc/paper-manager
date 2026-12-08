@@ -421,6 +421,17 @@ export async function apply(ctx, config) {
             }
             case '/git-sync':
               return await answerWith(res, 'git_sync', {})
+            case '/chat-session': {
+              const body = await parseBody(req, res, ['paper'])
+              if (body === undefined) return
+              try {
+                const value = await lib.setChatSession(body.paper, String(body.sessionId ?? ''))
+                sendJson(res, 200, { ok: true, value })
+              } catch (error) {
+                sendJson(res, 200, { ok: false, error: messageOf(error) })
+              }
+              return
+            }
             case '/save-note': {
               const body = await parseBody(req, res, ['paper', 'content'], MAX_NOTE_BODY_BYTES)
               if (body === undefined) return
