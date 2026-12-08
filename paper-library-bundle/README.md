@@ -9,7 +9,8 @@
   - 右侧可切换「对话 / 笔记」；笔记渲染为 Markdown。
   - 布局：论文列表可折叠（标题行右侧按钮，收起后留窄栏）；PDF 与对话之间的分隔线可拖拽调宽（20%–80%）。
   - 其他：下载 arXiv 论文、重命名/移动/删除（笔记与会话映射跟随）、在资源管理器中显示、知识库搜索、Git 同步、设置工作区。
-- **paper_library 工具**：在任意 DSH 对话中直接指挥论文管理（list / read / reading_prompt / read_note / save_note / search_notes / download / 文件整理 / git_sync 等）。
+- **paper_library 工具**：在任意 DSH 对话中直接指挥论文管理（list / read / reading_prompt / read_note / save_note / search_notes / download / 文件整理 / git_sync / study_list / study_read / study_write 等）。
+- **paper-study skill**（Agent 自动按需加载）：批判性论文研读与系统性文献调研——五问体系（领域/评测/方法/缺口/复现）、强弱分级、中文叙事笔记规范、三类论文页模板（方法/评测/数据集）、综述 hub 模板、五路并行检索策略。论文操作栏的「深度研读」与顶部的「领域调研」按钮都会预填指令到专属对话。领域调研产出存于 `studies/<主题>/`（hub README + 论文页），面板左侧树出现「领域调研」分区，点击主题即可看到综述文档与调研对话。
 
 ## 工作区
 

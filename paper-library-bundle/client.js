@@ -95,6 +95,20 @@ window.__ModuleLoader__.load({
         collapseTree: '折叠论文列表',
         expandTree: '展开论文列表',
         resizeDivider: '拖动调整 PDF 与对话的宽度',
+        deepRead: '深度研读',
+        newSurvey: '领域调研',
+        surveyTopic: '研究方向（可包含种子论文或关注点）',
+        surveyPlaceholder: '例如：具身智能领域的 VLA 模型',
+        deepDraftPrompt: '请使用 paper-study skill 深度研读论文《{paper}》：先用 paper_library 的 read 获取全文，再按五问体系（领域/评测/方法/缺口/复现）撰写中文叙事笔记（含回顾性评价与来源小节），最后用 save_note 保存到知识库。',
+        surveyDraftPrompt: '请使用 paper-study skill 对「{topic}」进行系统性文献调研：按检索策略穷尽式收集候选论文并做强弱分级，先给我候选论文名单等待确认，确认后撰写论文页与综述 hub，并用 paper_library 的 study_write 保存到 studies/{topic}/ 目录。',
+        studiesSection: '领域调研',
+        studyRunning: '调研进行中',
+        noStudyFile: '调研产物尚未生成',
+        noStudyFileHint: '调研完成后，综述与论文页会出现在 studies/{topic}/，此处自动展示。',
+        surveyChatTitle: '这个方向还没有调研对话',
+        surveyChatHint: '点击下方按钮开始（或继续）这个方向的系统性调研。',
+        startSurvey: '开始调研',
+        surveyStarted: '已开始领域调研',
         askDraftPrompt: '我正在阅读论文《{paper}》。请先用 paper_library 工具读取这篇论文的全文，之后基于论文内容回答我的提问。',
         readDraftPrompt: '请精读论文《{paper}》：先用 paper_library 工具读取全文（read）和精读模板（reading_prompt），按模板生成完整的中文精读笔记，最后用 save_note 保存到知识库。',
         inputRequired: '请填写完整',
@@ -173,6 +187,20 @@ window.__ModuleLoader__.load({
         collapseTree: 'Collapse the paper list',
         expandTree: 'Expand the paper list',
         resizeDivider: 'Drag to resize the PDF and chat panes',
+        deepRead: 'Deep study',
+        newSurvey: 'Field survey',
+        surveyTopic: 'Research area (may include seed papers or focus points)',
+        surveyPlaceholder: 'e.g. VLA models for embodied AI',
+        deepDraftPrompt: 'Use the paper-study skill to deep-read the paper "{paper}": first get the full text with paper_library read, then write the Chinese narrative note covering the five questions (domain/measurement/method/gaps/reimplementation) with the retrospective and sources sections, and save it with save_note.',
+        surveyDraftPrompt: 'Use the paper-study skill to run a systematic literature survey of "{topic}": harvest candidates exhaustively per the search playbook, triage them into strong and weak, show me the shortlist for confirmation first, then write the paper pages and the hub, saving them with paper_library study_write under studies/{topic}/.',
+        studiesSection: 'Field surveys',
+        studyRunning: 'Survey in progress',
+        noStudyFile: 'No survey output yet',
+        noStudyFileHint: 'Once the survey finishes, the hub and paper pages appear under studies/{topic}/ and show up here.',
+        surveyChatTitle: 'No survey conversation for this area yet',
+        surveyChatHint: 'Use the button below to start (or continue) a systematic survey of this area.',
+        startSurvey: 'Start survey',
+        surveyStarted: 'Field survey started',
         askDraftPrompt: 'I am reading the paper "{paper}". Please first read its full text with the paper_library tool, then answer my questions based on the paper.',
         readDraftPrompt: 'Please close-read the paper "{paper}": read the full text (read) and my reading template (reading_prompt) with the paper_library tool, produce the complete Chinese reading note following the template, and save it with save_note.',
         inputRequired: 'Please fill in the fields',
@@ -329,6 +357,15 @@ window.__ModuleLoader__.load({
     h('path', { d: 'M6 3.75h9l3 3v13.5H6z' }),
     h('path', { d: 'M15 3.75v3h3' }),
     h('path', { d: 'M9 11.5h6M9 14.5h6M9 17.5h3.5' }))
+
+    /** Survey topic glyph: a compass-style magnifier. */
+    const SurveyGlyph = ({ size = 14, className }) => h('svg', {
+      viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true, className,
+      fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinejoin: 'round', strokeLinecap: 'round',
+    },
+    h('circle', { cx: 10.5, cy: 10.5, r: 6.5 }),
+    h('path', { d: 'M20 20l-4.7-4.7' }),
+    h('path', { d: 'M8 10.5l2.5 2.5 4-4.5' }))
 
     const ChevronGlyph = ({ size = 12, open }) => h('svg', {
       viewBox: '0 0 24 24', width: size, height: size, 'aria-hidden': true,
@@ -564,6 +601,7 @@ window.__ModuleLoader__.load({
       const [syncing, setSyncing] = useState(false)
       const [pane, setPane] = useState('chat')
       const [sessionRef, setSessionRef] = useState(undefined)
+      const [study, setStudy] = useState(null)
       const [treeCollapsed, setTreeCollapsed] = useState(false)
       const [pdfRatio, setPdfRatio] = useState(0.55)
       const splitRef = useRef(null)
@@ -632,7 +670,13 @@ window.__ModuleLoader__.load({
       // the paper stays selected, so the embedded conversation binds exactly
       // that session (and the sidebar's current selection never changes it).
       const selectedPaper = selected?.kind === 'paper' ? selected.name : null
-      const chatSessionId = selectedPaper === null ? null : (state?.chatSessions?.[selectedPaper] ?? null)
+      const selectedTopic = selected?.kind === 'study' ? selected.topic : null
+      // One chat binding per surface: a paper's dedicated session, or a
+      // survey topic's session under the "survey:<topic>" mapping key.
+      const chatKey = selectedPaper !== null
+        ? selectedPaper
+        : selectedTopic !== null ? `survey:${selectedTopic}` : null
+      const chatSessionId = chatKey === null ? null : (state?.chatSessions?.[chatKey] ?? null)
       useEffect(() => {
         if (chatSessionId === null || props.sessions === undefined) {
           setSessionRef(undefined)
@@ -664,6 +708,24 @@ window.__ModuleLoader__.load({
         }
       }, [chatSessionId, props.sessions])
 
+      // The study view's markdown: the selected file, else the topic's hub
+      // (README), else the topic's first file, else a pending placeholder.
+      const studiesFiles = state?.studies ?? []
+      useEffect(() => {
+        if (selected?.kind !== 'study') { setStudy(null); return undefined }
+        const file = selected.file !== null && selected.file !== undefined
+          ? selected.file
+          : studiesFiles.find((entry) => entry.name === `${selected.topic}/README.md`)?.name
+            ?? studiesFiles.find((entry) => entry.name.startsWith(`${selected.topic}/`))?.name
+            ?? null
+        if (file === null) { setStudy(null); return undefined }
+        let alive = true
+        apiGet(`/study?path=${encodeURIComponent(file)}`)
+          .then((value) => { if (alive) setStudy({ name: value.name, content: value.content }) })
+          .catch(() => { if (alive) setStudy(null) })
+        return () => { alive = false }
+      }, [selected, studiesFiles])
+
       /**
        * Start (or continue) this paper's dedicated conversation: create a
        * session in the paper-library workspace when none exists, prefill its
@@ -671,13 +733,15 @@ window.__ModuleLoader__.load({
        * chat. The library path is registered as one DSH workspace (the create
        * call is idempotent), so the agent's sandbox covers every paper, note,
        * and cached extraction.
-       * @param kind - 'ask' (question invitation) or 'read' (close-read note).
+       * @param kind - 'ask' (question invitation), 'read' (close-read note),
+       *   or 'deep' (paper-study narrative note).
        */
       const startPaperChat = useCallback(async (kind) => {
         if (selectedPaper === null || props.sessions === undefined || state === null) return
         setPane('chat')
         const paper = selectedPaper
         const existing = state.chatSessions?.[paper]
+        const promptKey = kind === 'read' ? 'readDraftPrompt' : kind === 'deep' ? 'deepDraftPrompt' : 'askDraftPrompt'
         try {
           if (existing === undefined) {
             let workspaceId
@@ -691,7 +755,7 @@ window.__ModuleLoader__.load({
             if (props.conversation !== undefined) {
               await props.sessions.using(sessionId, { source: 'paperChat' }, (reference) => {
                 props.conversation.input.requestDraftInitialization(reference.binding, {
-                  prompt: t(kind === 'read' ? 'readDraftPrompt' : 'askDraftPrompt').replace('{paper}', paper),
+                  prompt: t(promptKey).replace('{paper}', paper),
                 })
                 return Promise.resolve()
               })
@@ -702,12 +766,12 @@ window.__ModuleLoader__.load({
               chatSessions: { ...(current?.chatSessions ?? {}), [paper]: saved.sessionId },
             }))
             setToast(t('chatStarted'))
-          } else if (kind === 'read' && props.conversation !== undefined) {
-            // An existing conversation: append the close-read instruction as
-            // new draft paragraphs, never replacing typed text.
+          } else if ((kind === 'read' || kind === 'deep') && props.conversation !== undefined) {
+            // An existing conversation: append the instruction as new draft
+            // paragraphs, never replacing typed text.
             await props.sessions.using(existing, { source: 'paperChat' }, (reference) => {
               props.conversation.input.requestDraftInitialization(reference.binding, {
-                prompt: t('readDraftPrompt').replace('{paper}', paper),
+                prompt: t(promptKey).replace('{paper}', paper),
                 whenDraftExists: 'append',
               })
               return Promise.resolve()
@@ -718,6 +782,56 @@ window.__ModuleLoader__.load({
           setError(`${t('operationFailed')}: ${chatError.message}`)
         }
       }, [selectedPaper, state, props.sessions, props.conversation, props.workspaces, t])
+
+      /**
+       * Start a field-survey conversation for one topic: a dedicated session
+       * in the separate deep-research workspace (one folder under the paper
+       * library holding every survey conversation, apart from paper chats),
+       * mapped under "survey:<topic>" and prefilled with the survey
+       * instruction; the study view binds it and shows the hub once output
+       * appears.
+       * @param topic - survey topic; also the studies/ directory name.
+       */
+      const startSurvey = useCallback(async (topic) => {
+        const name = String(topic ?? '').trim().replace(/[<>:"/\\|?*]+/g, ' ').trim()
+        if (name.length === 0 || props.sessions === undefined || state === null) return
+        const key = `survey:${name}`
+        setPane('chat')
+        setSelected({ kind: 'study', topic: name, file: null })
+        setStudy(null)
+        try {
+          const existing = state.chatSessions?.[key]
+          if (existing === undefined) {
+            let workspaceId
+            if (props.workspaces !== undefined) {
+              // Survey conversations live together in their own workspace
+              // directory, so the sidebar groups them apart from paper chats.
+              const researchWorkspace = await props.workspaces.create({ path: `${state.workspace}/deep-research` })
+              workspaceId = researchWorkspace.workspaceId
+            }
+            const sessionId = await props.sessions.create(
+              workspaceId === undefined ? { cwd: `${state.workspace}/deep-research` } : { workspaceId },
+            )
+            if (props.conversation !== undefined) {
+              await props.sessions.using(sessionId, { source: 'paperChat' }, (reference) => {
+                props.conversation.input.requestDraftInitialization(reference.binding, {
+                  prompt: t('surveyDraftPrompt').replaceAll('{topic}', name),
+                })
+                return Promise.resolve()
+              })
+            }
+            const saved = await apiPost('/chat-session', { paper: key, sessionId })
+            setState((current) => ({
+              ...current,
+              chatSessions: { ...(current?.chatSessions ?? {}), [key]: saved.sessionId },
+            }))
+            setToast(t('surveyStarted'))
+          }
+          setError(null)
+        } catch (surveyError) {
+          setError(`${t('operationFailed')}: ${surveyError.message}`)
+        }
+      }, [state, props.sessions, props.conversation, props.workspaces, t])
 
       /** Run one mutating operation, toast its outcome, refresh. */
       const run = useCallback(async (label, task) => {
@@ -852,7 +966,21 @@ window.__ModuleLoader__.load({
             childPapers.map((paper) => paperRow(paper))))
       }
 
-      // The tree renders root papers, folders, then the notes index below.
+      // Survey topics: those with study files, plus those with a mapped
+      // survey conversation that has not produced files yet.
+      const surveyTopics = useMemo(() => {
+        const topics = new Set()
+        for (const entry of studiesFiles) {
+          const topic = entry.name.split('/')[0]
+          if (topic !== undefined && topic !== '') topics.add(topic)
+        }
+        for (const key of Object.keys(state?.chatSessions ?? {})) {
+          if (key.startsWith('survey:')) topics.add(key.slice('survey:'.length))
+        }
+        return [...topics].sort((a, b) => a.localeCompare(b, 'en'))
+      }, [studiesFiles, state?.chatSessions])
+
+      // The tree renders root papers, folders, the notes index, and surveys.
       const tree = state === null
         ? h('div', { className: 'plw-empty' }, t('loading'))
         : h(React.Fragment, null,
@@ -866,7 +994,41 @@ window.__ModuleLoader__.load({
             onClick: () => { void open('note', entry.name) },
           },
           h(NoteGlyph, { size: 13 }),
-          h('span', { className: 'plw-row-name', title: entry.name }, entry.name.replace(/\.md$/i, '')))))
+          h('span', { className: 'plw-row-name', title: entry.name }, entry.name.replace(/\.md$/i, '')))),
+          h('div', { key: 'studies-divider', className: 'plw-side-count' },
+            `${t('studiesSection')} · ${surveyTopics.length}`),
+          surveyTopics.map((topic) => {
+            const topicFiles = studiesFiles.filter((entry) => entry.name.startsWith(`${topic}/`))
+            const isCollapsed = collapsed[`st:${topic}`] ?? false
+            const hasSession = state?.chatSessions?.[`survey:${topic}`] !== undefined
+            return h('div', { key: `st:${topic}` },
+              h('div', {
+                className: `plw-row${selected?.topic === topic ? ' plw-row-active' : ''}`,
+                onClick: () => {
+                  setSelected({ kind: 'study', topic, file: null })
+                  setPane('chat')
+                },
+              },
+              h('span', { className: 'plw-row-pad' },
+                h('span', {
+                  role: 'button', 'aria-expanded': !isCollapsed,
+                  onClick: (event) => { event.stopPropagation(); toggle(`st:${topic}`) },
+                  style: { display: 'inline-flex', cursor: 'pointer' },
+                }, h(ChevronGlyph, { open: !isCollapsed }))),
+              h(SurveyGlyph, { size: 14, className: selected?.topic === topic ? 'plw-glyph-active' : 'plw-glyph' }),
+              h('span', { className: 'plw-row-name', title: `studies/${topic}` }, topic),
+              hasSession ? h('span', { className: 'plw-badge' }, t('studyRunning')) : null),
+              isCollapsed ? null : topicFiles.map((file) => h('div', {
+                key: `stf:${file.name}`,
+                className: `plw-row${selected?.file === file.name ? ' plw-row-active' : ''}`,
+                onClick: () => {
+                  setSelected({ kind: 'study', topic, file: file.name })
+                  setPane('chat')
+                },
+              },
+              h(NoteGlyph, { size: 13 }),
+              h('span', { className: 'plw-row-name', title: file.name }, file.name.slice(topic.length + 1).replace(/\.md$/i, '')))))
+          }))
 
       /** The right pane: search results, a KB note, or one paper as PDF + note. */
       const viewer = () => {
@@ -891,10 +1053,47 @@ window.__ModuleLoader__.load({
               state?.workspace ? null : h('div', { style: { marginTop: 10 } },
                 h('button', { className: 'plw-btn plw-btn-primary', onClick: () => { setDialog({ type: 'workspace', value: state?.workspace ?? '' }) } }, t('setWorkspace')))))
         }
+        if (selected.kind === 'study') {
+          const topic = selected.topic
+          const survey = () => { void startSurvey(topic) }
+          return h(React.Fragment, null,
+            h('div', { className: 'plw-paperhead' },
+              h('div', { className: 'plw-papername', title: `studies/${topic}` }, `${t('studiesSection')} · ${topic}`),
+              h('div', { className: 'plw-paperbar' },
+                h('button', { className: 'plw-btn plw-btn-primary', onClick: survey }, t('startSurvey')))),
+            h('div', { className: 'plw-split', ref: splitRef },
+              h('div', { className: 'plw-pdfpane', style: { width: `${Math.round(pdfRatio * 100)}%` } },
+                h('div', { className: 'plw-pdfbar' }, study === null ? `studies/${topic}` : `studies/${study.name}`),
+                study === null
+                  ? h('div', { className: 'plw-scroll' },
+                      h('div', { className: 'plw-empty' },
+                        h('div', { className: 'plw-empty-title' }, t('noStudyFile')),
+                        h('div', null, t('noStudyFileHint').replace('{topic}', topic))))
+                  : h('div', { className: 'plw-scroll' },
+                      h('div', { className: 'plw-note' },
+                        h('div', { className: 'plw-notebody' }, h(MarkdownView, { content: study.content }))))),
+              h('div', {
+                className: 'plw-divider', role: 'separator', 'aria-orientation': 'vertical',
+                'aria-label': t('resizeDivider'),
+                onPointerDown: startResize,
+              }),
+              h('div', { className: 'plw-notepane' },
+                h('div', { className: 'plw-panebar' },
+                  h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 11.5, padding: '0 4px' } }, t('chatPane'))),
+                sessionRef === undefined
+                  ? h('div', { className: 'plw-scroll' },
+                      h('div', { className: 'plw-empty' },
+                        h('div', { className: 'plw-empty-title' }, t('surveyChatTitle')),
+                        h('div', { style: { marginBottom: 12 } }, t('surveyChatHint')),
+                        h('button', { className: 'plw-btn plw-btn-primary', onClick: survey }, t('startSurvey'))))
+                  : h('div', { className: 'plw-chatbody' },
+                      h(props.SessionProvider, { session: sessionRef }, props.renderSlot('paper.chat', {}))))))
+        }
         const isPaper = selected.kind === 'paper'
         const displayName = selected.name.split('/').pop().replace(/\.md$/i, '')
         const askPaper = () => { void startPaperChat('ask') }
         const readPaper = () => { void startPaperChat('read') }
+        const deepRead = () => { void startPaperChat('deep') }
         if (!isPaper) {
           return h(React.Fragment, null,
             h('div', { className: 'plw-paperhead' },
@@ -911,6 +1110,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'plw-paperbar' },
               h('button', { className: 'plw-btn plw-btn-primary', onClick: askPaper }, t('askPaper')),
               h('button', { className: 'plw-btn', onClick: readPaper }, t('readPaper')),
+              h('button', { className: 'plw-btn', onClick: deepRead }, t('deepRead')),
               h('button', {
                 className: 'plw-btn',
                 onClick: () => { void run(t('done'), () => apiPost('/reveal', { target: selected.name })) },
@@ -1025,6 +1225,26 @@ window.__ModuleLoader__.load({
                       .then(() => { close(); if (selected?.name === dialog.target) { setSelected(null); setNote(null) } })
                   },
                 }, t('deleteTitle'))))
+          case 'survey':
+            return h(Modal, { title: t('newSurvey'), onClose: close },
+              h('div', { className: 'plw-field' },
+                h('label', null, t('surveyTopic')),
+                h('textarea', {
+                  className: 'plw-input', rows: 3, value: dialog.value ?? '',
+                  placeholder: t('surveyPlaceholder'),
+                  onChange: (event) => { setDialog({ ...dialog, value: event.target.value }) },
+                })),
+              h('div', { className: 'plw-modal-actions' },
+                h('button', { className: 'plw-btn', onClick: close }, t('cancel')),
+                h('button', {
+                  className: 'plw-btn plw-btn-primary',
+                  onClick: () => {
+                    const topic = (dialog.value ?? '').trim()
+                    if (topic.length === 0) return
+                    close()
+                    void startSurvey(topic)
+                  },
+                }, t('newSurvey'))))
           case 'folder':
             return h(Modal, { title: t('newFolder'), onClose: close },
               h(Field, {
@@ -1118,7 +1338,8 @@ window.__ModuleLoader__.load({
                 .finally(() => { setSyncing(false) })
             },
           }, syncing ? t('syncing') : t('sync')),
-          h('button', { className: 'plw-btn', onClick: () => { setDialog({ type: 'download' }) } }, t('downloadPaper')),
+          h('button', { className: 'plw-btn', disabled: busy, onClick: () => { setDialog({ type: 'download' }) } }, t('downloadPaper')),
+          h('button', { className: 'plw-btn', disabled: !state?.workspace, onClick: () => { setDialog({ type: 'survey', value: '' }) } }, t('newSurvey')),
           h('button', { className: 'plw-btn', onClick: () => { setDialog({ type: 'folder', value: '' }) } }, t('newFolder')),
           h('button', { className: 'plw-btn plw-btn-ghost', onClick: () => { setDialog({ type: 'workspace', value: state?.workspace ?? '' }) } }, t('setWorkspace')),
           h('button', { className: 'plw-btn plw-btn-ghost', onClick: () => { void refresh() } }, t('refresh'))),

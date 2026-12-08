@@ -14,10 +14,12 @@
 
 import { promises as fsp } from 'node:fs'
 import path from 'node:path'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { createLibrary, messageOf } from './library.js'
 
-/** Cordis function-plugin services: tools, the route carrier, and the trust fence. */
-export const inject = ['tools', 'webServer', 'connection']
+/** Cordis function-plugin services: tools, the route carrier, the trust fence, and the skill registry. */
+export const inject = ['tools', 'webServer', 'connection', 'skills']
 
 const ROUTE_PREFIX = '/paper-library'
 
@@ -30,6 +32,7 @@ const ACTIONS = [
   'list', 'read', 'reading_prompt', 'read_note', 'save_note', 'search_notes',
   'download', 'rename', 'move', 'delete', 'create_folder', 'reveal',
   'git_status', 'git_sync', 'set_workspace',
+  'study_list', 'study_read', 'study_write',
 ]
 
 /**
@@ -135,6 +138,18 @@ export async function apply(ctx, config) {
         return lib.gitSync()
       case 'set_workspace':
         return setWorkspace(input.path)
+      case 'study_list':
+        return { studies: await lib.listStudies() }
+      case 'study_read': {
+        const studyPath = requireString(input.path, 'path')
+        return lib.readStudyFile(studyPath)
+      }
+      case 'study_write': {
+        const studyPath = requireString(input.path, 'path')
+        const content = requireString(input.content, 'content')
+        const file = await lib.writeStudyFile(studyPath, content)
+        return { ok: true, file }
+      }
       default:
         throw new Error(`unknown action: ${action}`)
     }
@@ -177,10 +192,53 @@ export async function apply(ctx, config) {
         return value.ok ? 'Git sync completed.' : 'Git sync finished with failures; see the logs.'
       case 'set_workspace':
         return `Workspace set to ${value.workspace}.`
+      case 'study_list':
+        return `${value.studies.length} study file(s) under studies/.`
+      case 'study_read':
+        return `Study file ${value.name} follows.`
+      case 'study_write':
+        return `Study file written to studies/${value.file}.`
       default:
         return 'Done.'
     }
   }
+
+  // ── the paper-study skill ───────────────────────────────────────────────────
+
+  /** The skill body and its resource directory, resolved against this package. */
+  const SKILL_BODY_URL = new URL('./assets/SKILL.md', import.meta.url)
+  const SKILL_ASSETS_DIR = fileURLToPath(new URL('./assets/', import.meta.url))
+  const STUDY_SKILL_DESCRIPTION =
+    '批判性论文研读与系统性文献调研：用五问体系（领域/评测/方法/缺口/复现）深度阅读单篇论文并产出中文叙事笔记，'
+    + '或围绕研究方向做全流程调研（穷尽式多渠道检索、强弱分级、分类体系、回顾性评价），产出本地 studies/ 知识库。'
+    + '用户要求读论文、精读论文、深度研读、调研某个领域、做文献综述或 literature study 时使用；'
+    + '配合 paper_library 工具访问论文库、保存笔记与调研产物。'
+
+  /** Provider registering the bundled `paper-study` skill on `ctx.skills`. */
+  const studySkillProvider = {
+    name: 'paper-library',
+    list: async () => [{
+      name: 'paper-study',
+      description: STUDY_SKILL_DESCRIPTION,
+      invocation: { modelInvocable: true, userInvocable: true },
+      provider: 'paper-library',
+      source: 'bundled',
+      resourceBase: { kind: 'directory', path: SKILL_ASSETS_DIR },
+      rank: 600,
+      locator: SKILL_BODY_URL.href,
+    }],
+    get: async () => ({
+      name: 'paper-study',
+      description: STUDY_SKILL_DESCRIPTION,
+      invocation: { modelInvocable: true, userInvocable: true },
+      provider: 'paper-library',
+      source: 'bundled',
+      resourceBase: { kind: 'directory', path: SKILL_ASSETS_DIR },
+      content: await readFile(SKILL_BODY_URL, 'utf8'),
+    }),
+  }
+
+  ctx.effect(() => ctx.skills.registerProvider(() => studySkillProvider), 'paper-library: study skill')
 
   // ── agent tool ──────────────────────────────────────────────────────────────
 
@@ -188,9 +246,12 @@ export async function apply(ctx, config) {
     name: 'paper_library',
     description:
       'Manage the user\'s paper library workspace: papers (PDFs organized in folders), '
-      + 'reading notes (the knowledge base), and Git sync. The 论文库 sidebar panel shows the same library. '
+      + 'reading notes (the knowledge base), field-study knowledge bases, and Git sync. '
+      + 'The 论文库 sidebar panel shows the same library. '
       + 'Typical close-reading flow: `list` → `read` (or read the PDF yourself) → `reading_prompt` '
-      + '→ write the note → `save_note`. Notes are whole-file Markdown; `save_note` replaces the note.',
+      + '→ write the note → `save_note`. Notes are whole-file Markdown; `save_note` replaces the note. '
+      + 'Deep study notes and literature-survey pages follow the paper-study skill; write them with '
+      + '`study_write` into studies/<topic>/ and read them back with `study_read`.',
     parameters: {
       type: 'object',
       properties: {
@@ -239,7 +300,11 @@ export async function apply(ctx, config) {
           description: 'delete/reveal: paper or folder name. delete removes the PDF or folder '
             + 'and keeps its note; it is irreversible.',
         },
-        path: { type: 'string', description: 'set_workspace: absolute directory path.' },
+        path: {
+          type: 'string',
+          description: 'set_workspace: absolute directory path. study_read/study_write: '
+            + 'studies-relative .md path like "vla-study/README.md" or "vla-study/openvla.md".',
+        },
       },
       required: ['action'],
     },
@@ -369,6 +434,17 @@ export async function apply(ctx, config) {
               const query = queryParam(url, 'q')
               if (query === undefined) return sendJson(res, 400, { code: 'bad-request', message: 'q is required' })
               return await answerWith(res, 'search_notes', { query })
+            }
+            case '/study': {
+              const studyPath = queryParam(url, 'path')
+              if (studyPath === undefined) return sendJson(res, 400, { code: 'bad-request', message: 'path is required' })
+              try {
+                const value = await lib.readStudyFile(studyPath)
+                sendJson(res, 200, { ok: true, value })
+              } catch (error) {
+                sendJson(res, 200, { ok: false, error: messageOf(error) })
+              }
+              return
             }
             case '/pdf': {
               const name = queryParam(url, 'name')

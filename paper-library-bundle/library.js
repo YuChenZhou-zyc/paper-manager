@@ -274,6 +274,72 @@ export function createLibrary(settings) {
   /** The chat-session map file path. */
   const chatSessionsPath = () => path.join(cacheDir(), 'paper-sessions.json')
 
+  // ── field studies ───────────────────────────────────────────────────────────
+  // Literature-study knowledge bases produced by the paper-study skill:
+  // studies/<topic>/README.md plus one markdown page per strong paper.
+
+  /** The studies directory. */
+  const studiesDir = () => path.join(workspace(), 'studies')
+
+  /** Every study markdown file, workspace-relative with forward slashes. */
+  const listStudies = async () => {
+    if (workspace() === null) return []
+    const found = []
+    const walk = async (relative) => {
+      for (const child of await readChildren(path.join(studiesDir(), relative))) {
+        const childRelative = relative.length === 0 ? child.name : `${relative}/${child.name}`
+        if (child.isDirectory) {
+          await walk(childRelative)
+          continue
+        }
+        if (!child.name.toLowerCase().endsWith('.md')) continue
+        const stat = await fsp.stat(path.join(studiesDir(), childRelative)).catch(() => null)
+        found.push({
+          name: childRelative,
+          mtime: stat ? Math.floor(stat.mtimeMs / 1000) : 0,
+        })
+      }
+    }
+    await walk('')
+    found.sort((a, b) => a.name.localeCompare(b.name, 'en'))
+    return found
+  }
+
+  /** Read one study file by its studies-relative path. */
+  const readStudyFile = async (name) => {
+    if (workspace() === null) throw new Error('workspace not set')
+    const target = under(studiesDir(), name)
+    const content = await fsp.readFile(target, 'utf8').catch(() => null)
+    if (content === null) throw new Error(`study file not found: ${name}`)
+    return { name: path.relative(studiesDir(), target).replace(/\\/g, '/'), content }
+  }
+
+  /** One study file's byte ceiling. */
+  const MAX_STUDY_BYTES = 1024 * 1024
+
+  /**
+   * Write (or replace) one study file; the path stays under studies/ and
+   * must end with .md so the skill cannot touch the PDFs or notes trees.
+   */
+  const writeStudyFile = async (name, content) => {
+    await ensureWorkspace()
+    if (typeof content !== 'string' || content.trim().length === 0) {
+      throw new Error('study content must be a non-empty string')
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_STUDY_BYTES) {
+      throw new Error('study content exceeds the 1 MiB ceiling')
+    }
+    const rel = String(name ?? '').replace(/\\/g, '/')
+    const parts = rel.split('/').filter((part) => part !== '' && part !== '.' && part !== '..')
+    if (parts.length === 0 || !parts[parts.length - 1].toLowerCase().endsWith('.md')) {
+      throw new Error('study path must name a .md file, like "vla-study/README.md"')
+    }
+    const target = path.join(studiesDir(), ...parts)
+    await fsp.mkdir(path.dirname(target), { recursive: true })
+    await fsp.writeFile(target, content, 'utf8')
+    return path.relative(studiesDir(), target).replace(/\\/g, '/')
+  }
+
   /** Read the paper → session id map (empty when absent or unreadable). */
   const readChatSessions = async () => {
     const raw = await fsp.readFile(chatSessionsPath(), 'utf8').catch(() => null)
@@ -722,8 +788,8 @@ export function createLibrary(settings) {
 
   /** Whole-library snapshot for the panel. */
   const state = async () => {
-    const [papers, notes, git, chatSessions] = await Promise.all([
-      listPapers(), listNotes(), gitStatus(), readChatSessions(),
+    const [papers, notes, git, chatSessions, studies] = await Promise.all([
+      listPapers(), listNotes(), gitStatus(), readChatSessions(), listStudies(),
     ])
     return {
       workspace: workspace(),
@@ -732,6 +798,7 @@ export function createLibrary(settings) {
       notes,
       git,
       chatSessions,
+      studies,
     }
   }
 
@@ -766,6 +833,9 @@ export function createLibrary(settings) {
     state,
     setChatSession,
     readChatSessions,
+    listStudies,
+    readStudyFile,
+    writeStudyFile,
     persistLegacyWorkspace,
     readPaperappConfig,
   }
