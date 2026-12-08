@@ -109,6 +109,14 @@ window.__ModuleLoader__.load({
         surveyChatHint: '点击下方按钮开始（或继续）这个方向的系统性调研。',
         startSurvey: '开始调研',
         surveyStarted: '已开始领域调研',
+        manageSources: '模板管理',
+        backToLibrary: '返回论文库',
+        readingPromptName: '精读模板',
+        readingPromptDesc: '「AI 精读」按钮使用的结构化模板（存于 ~/.paperapp/config.json）',
+        skillFileDesc: 'paper-study skill 文件（修改后下次加载生效）',
+        sourceSaved: '已保存',
+        sourceDirty: '未保存',
+        openInChat: '在对话中打开',
         askDraftPrompt: '我正在阅读论文《{paper}》。请先用 paper_library 工具读取这篇论文的全文，之后基于论文内容回答我的提问。',
         readDraftPrompt: '请精读论文《{paper}》：先用 paper_library 工具读取全文（read）和精读模板（reading_prompt），按模板生成完整的中文精读笔记，最后用 save_note 保存到知识库。',
         inputRequired: '请填写完整',
@@ -201,6 +209,14 @@ window.__ModuleLoader__.load({
         surveyChatHint: 'Use the button below to start (or continue) a systematic survey of this area.',
         startSurvey: 'Start survey',
         surveyStarted: 'Field survey started',
+        manageSources: 'Templates',
+        backToLibrary: 'Back to library',
+        readingPromptName: 'Close-read template',
+        readingPromptDesc: 'The structured template the "AI close-read" button uses (stored in ~/.paperapp/config.json)',
+        skillFileDesc: 'paper-study skill file (edits apply on the next skill load)',
+        sourceSaved: 'Saved',
+        sourceDirty: 'Unsaved',
+        openInChat: 'Open in conversation',
         askDraftPrompt: 'I am reading the paper "{paper}". Please first read its full text with the paper_library tool, then answer my questions based on the paper.',
         readDraftPrompt: 'Please close-read the paper "{paper}": read the full text (read) and my reading template (reading_prompt) with the paper_library tool, produce the complete Chinese reading note following the template, and save it with save_note.',
         inputRequired: 'Please fill in the fields',
@@ -307,6 +323,20 @@ window.__ModuleLoader__.load({
 .plw-md hr { border: none; border-top: 1px solid var(--dsw-alias-border-l1); margin: 14px 0; }
 .plw-glyph { flex: none; color: var(--dsw-alias-label-secondary); }
 .plw-glyph-active { color: var(--dsw-alias-brand-primary); }
+.plw-sources { display: flex; flex: 1; min-height: 0; }
+.plw-srclist { width: 250px; flex: none; border-right: 1px solid var(--dsw-alias-border-l1); overflow-y: auto; padding: 6px 0 20px; }
+.plw-srclist .plw-side-count { padding: 8px 16px 4px; }
+.plw-srcrow { display: flex; align-items: center; gap: 6px; padding: 5px 14px; cursor: pointer; }
+.plw-srcrow:hover { background: var(--dsw-alias-bg-layer-1); }
+.plw-srcrow-active { background: var(--dsw-alias-bg-layer-2); }
+.plw-srcname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+.plw-srcbody { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.plw-srchead { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--dsw-alias-border-l1); flex: none; flex-wrap: wrap; }
+.plw-srctitle { font-size: 13px; font-weight: 600; }
+.plw-srcmeta { color: var(--dsw-alias-label-secondary); font-size: 11.5px; }
+.plw-srceditor { flex: 1; min-height: 0; display: flex; padding: 10px 14px; }
+.plw-srctext { flex: 1; min-width: 0; resize: none; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-family: ui-monospace, Consolas, monospace; font-size: 12px; line-height: 1.6; padding: 12px 14px; outline: none; }
+.plw-srctext:focus { border-color: var(--dsw-alias-brand-primary); }
 `
     document.head.append(styleTag)
 
@@ -582,6 +612,101 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The templates page: pick, read, and edit the paper-study skill files
+     * and the close-reading template in place.
+     * @param props - the synthesized `t` and the injected notify action.
+     */
+    function SourcesPage(props) {
+      const t = props.t
+      const [entries, setEntries] = useState(null)
+      const [selected, setSelected] = useState(null)
+      const [content, setContent] = useState('')
+      const [dirty, setDirty] = useState(false)
+      const [saving, setSaving] = useState(false)
+      const [error, setError] = useState(null)
+
+      /** The virtual entry holding the close-reading template. */
+      const PROMPT_KEY = '__reading_prompt__'
+
+      useEffect(() => {
+        apiGet('/skill-files')
+          .then((value) => {
+            setEntries([
+              { name: PROMPT_KEY, display: t('readingPromptName'), meta: t('readingPromptDesc'), content: value.readingPrompt },
+              ...value.files.map((name) => ({ name, display: name, meta: t('skillFileDesc'), content: null })),
+            ])
+            setSelected(PROMPT_KEY)
+            setContent(value.readingPrompt)
+          })
+          .catch((loadError) => { setError(loadError.message) })
+      }, [])
+
+      /** Select one entry, loading its content on demand. */
+      const pick = (entry) => {
+        setSelected(entry.name)
+        setDirty(false)
+        if (entry.name === PROMPT_KEY || entry.content !== null) {
+          setContent(entry.content ?? '')
+          return
+        }
+        setContent('')
+        apiGet(`/skill-file?name=${encodeURIComponent(entry.name)}`)
+          .then((value) => {
+            if (selected === entry.name) setContent(value.content)
+            entry.content = value.content
+          })
+          .catch((loadError) => { setError(loadError.message) })
+      }
+
+      /** Save the current entry back through the host routes. */
+      const save = async () => {
+        if (selected === null) return
+        setSaving(true)
+        try {
+          if (selected === PROMPT_KEY) {
+            await apiPost('/reading-prompt', { content })
+          } else {
+            await apiPost('/skill-file', { name: selected, content })
+          }
+          setDirty(false)
+          setError(null)
+          props.notify?.(t('sourceSaved'))
+        } catch (saveError) {
+          setError(saveError.message)
+        } finally {
+          setSaving(false)
+        }
+      }
+
+      return h('div', { className: 'plw-sources' },
+        h('div', { className: 'plw-srclist' },
+          h('div', { className: 'plw-side-count' }, t('manageSources')),
+          (entries ?? []).map((entry) => h('div', {
+            key: entry.name,
+            className: `plw-srcrow${selected === entry.name ? ' plw-srcrow-active' : ''}`,
+            onClick: () => { pick(entry) },
+          },
+          h(entry.name === PROMPT_KEY ? NoteGlyph : DocGlyph, { size: 13 }),
+          h('span', { className: 'plw-srcname', title: entry.display }, entry.display)))),
+        h('div', { className: 'plw-srcbody' },
+          h('div', { className: 'plw-srchead' },
+            h('span', { className: 'plw-srctitle' }, selected === PROMPT_KEY ? t('readingPromptName') : (selected ?? '')),
+            h('span', { className: 'plw-srcmeta' }, selected === PROMPT_KEY ? t('readingPromptDesc') : t('skillFileDesc')),
+            h('span', { className: 'plw-spacer' }),
+            dirty ? h('span', { className: 'plw-srcmeta' }, t('sourceDirty')) : null,
+            h('button', {
+              className: 'plw-btn plw-btn-primary', disabled: saving || selected === null,
+              onClick: () => { void save() },
+            }, saving ? t('loading') : t('save'))),
+          error === null ? null : h('div', { className: 'plw-error' }, error),
+          h('div', { className: 'plw-srceditor' },
+            h('textarea', {
+              className: 'plw-srctext', value: content, spellCheck: false,
+              onChange: (event) => { setContent(event.target.value); setDirty(true) },
+            }))))
+    }
+
+    /**
      * The 论文库 main panel: library tree on the left, note viewer on the
      * right, search over the knowledge base, arXiv download, and Git sync.
      * @param props - the synthesized `t`, the declared child renderer, and the
@@ -604,6 +729,7 @@ window.__ModuleLoader__.load({
       const [study, setStudy] = useState(null)
       const [treeCollapsed, setTreeCollapsed] = useState(false)
       const [pdfRatio, setPdfRatio] = useState(0.55)
+      const [showSources, setShowSources] = useState(false)
       const splitRef = useRef(null)
       const [dialog, setDialog] = useState(null)
       const [menu, setMenu] = useState(null)
@@ -826,12 +952,15 @@ window.__ModuleLoader__.load({
               chatSessions: { ...(current?.chatSessions ?? {}), [key]: saved.sessionId },
             }))
             setToast(t('surveyStarted'))
+            // Jump into the survey conversation: the sidebar then groups it
+            // under the deep-research workspace, where sessions are switchable.
+            props.uiWorkspace?.openSession(sessionId)
           }
           setError(null)
         } catch (surveyError) {
           setError(`${t('operationFailed')}: ${surveyError.message}`)
         }
-      }, [state, props.sessions, props.conversation, props.workspaces, t])
+      }, [state, props.sessions, props.conversation, props.workspaces, props.uiWorkspace, t])
 
       /** Run one mutating operation, toast its outcome, refresh. */
       const run = useCallback(async (label, task) => {
@@ -1056,11 +1185,13 @@ window.__ModuleLoader__.load({
         if (selected.kind === 'study') {
           const topic = selected.topic
           const survey = () => { void startSurvey(topic) }
+          const openInChat = () => { if (chatSessionId !== null) props.uiWorkspace?.openSession(chatSessionId) }
           return h(React.Fragment, null,
             h('div', { className: 'plw-paperhead' },
               h('div', { className: 'plw-papername', title: `studies/${topic}` }, `${t('studiesSection')} · ${topic}`),
               h('div', { className: 'plw-paperbar' },
-                h('button', { className: 'plw-btn plw-btn-primary', onClick: survey }, t('startSurvey')))),
+                h('button', { className: 'plw-btn plw-btn-primary', onClick: survey }, t('startSurvey')),
+                chatSessionId === null ? null : h('button', { className: 'plw-btn', onClick: openInChat }, t('openInChat')))),
             h('div', { className: 'plw-split', ref: splitRef },
               h('div', { className: 'plw-pdfpane', style: { width: `${Math.round(pdfRatio * 100)}%` } },
                 h('div', { className: 'plw-pdfbar' }, study === null ? `studies/${topic}` : `studies/${study.name}`),
@@ -1340,6 +1471,7 @@ window.__ModuleLoader__.load({
           }, syncing ? t('syncing') : t('sync')),
           h('button', { className: 'plw-btn', disabled: busy, onClick: () => { setDialog({ type: 'download' }) } }, t('downloadPaper')),
           h('button', { className: 'plw-btn', disabled: !state?.workspace, onClick: () => { setDialog({ type: 'survey', value: '' }) } }, t('newSurvey')),
+          h('button', { className: 'plw-btn', onClick: () => { setShowSources((current) => !current) } }, t('manageSources')),
           h('button', { className: 'plw-btn', onClick: () => { setDialog({ type: 'folder', value: '' }) } }, t('newFolder')),
           h('button', { className: 'plw-btn plw-btn-ghost', onClick: () => { setDialog({ type: 'workspace', value: state?.workspace ?? '' }) } }, t('setWorkspace')),
           h('button', { className: 'plw-btn plw-btn-ghost', onClick: () => { void refresh() } }, t('refresh'))),
@@ -1354,22 +1486,24 @@ window.__ModuleLoader__.load({
           h('span', { style: { color: 'var(--dsw-alias-label-secondary)', fontSize: 12 } },
             `${papers.length} ${t('papers')} · ${notes.length} ${t('notes')}`)),
         error === null ? null : h('div', { className: 'plw-error' }, error),
-        h('div', { className: 'plw-body' },
-          treeCollapsed
-            ? h('div', { className: 'plw-side-rail' },
-                h('button', {
-                  className: 'plw-iconbtn', title: t('expandTree'), 'aria-label': t('expandTree'),
-                  onClick: () => { setTreeCollapsed(false) },
-                }, h(PanelToggleGlyph, { size: 14, collapsed: true })))
-            : h('div', { className: 'plw-side' },
-                h('div', { className: 'plw-side-head' },
-                  h('span', null, t('rootFolder')),
+        showSources
+          ? h(SourcesPage, { t, notify: (message) => { setToast(message) } })
+          : h('div', { className: 'plw-body' },
+            treeCollapsed
+              ? h('div', { className: 'plw-side-rail' },
                   h('button', {
-                    className: 'plw-iconbtn', title: t('collapseTree'), 'aria-label': t('collapseTree'),
-                    onClick: () => { setTreeCollapsed(true) },
-                  }, h(PanelToggleGlyph, { size: 14, collapsed: false }))),
-                tree),
-          h('div', { className: 'plw-main' }, viewer())),
+                    className: 'plw-iconbtn', title: t('expandTree'), 'aria-label': t('expandTree'),
+                    onClick: () => { setTreeCollapsed(false) },
+                  }, h(PanelToggleGlyph, { size: 14, collapsed: true })))
+              : h('div', { className: 'plw-side' },
+                  h('div', { className: 'plw-side-head' },
+                    h('span', null, t('rootFolder')),
+                    h('button', {
+                      className: 'plw-iconbtn', title: t('collapseTree'), 'aria-label': t('collapseTree'),
+                      onClick: () => { setTreeCollapsed(true) },
+                    }, h(PanelToggleGlyph, { size: 14, collapsed: false }))),
+                  tree),
+            h('div', { className: 'plw-main' }, viewer())),
         menuActions(),
         dialogView(),
         toast === null ? null : h('div', { className: 'plw-toast plw-toast-ok' }, toast))
@@ -1392,6 +1526,7 @@ window.__ModuleLoader__.load({
             sessions: ctx.get('sessions'),
             conversation: ctx.get('conversation'),
             workspaces: ctx.get('workspaces'),
+            uiWorkspace: ctx.get('uiWorkspace'),
           }),
         }, PaperPanel)), 'paper-library: main panel')
         ctx.effect(() => ctx.slots.inject('paper.chat', () => ctx.slots.register({

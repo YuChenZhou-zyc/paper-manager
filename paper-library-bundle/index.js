@@ -240,6 +240,44 @@ export async function apply(ctx, config) {
 
   ctx.effect(() => ctx.skills.registerProvider(() => studySkillProvider), 'paper-library: study skill')
 
+  /** Editable skill markdown files (paths relative to the assets directory). */
+  const SKILL_FILES = [
+    'SKILL.md',
+    'references/writing-style.md',
+    'references/page-template.md',
+    'references/hub-template.md',
+    'references/search-playbook.md',
+  ]
+
+  /** One skill file's byte ceiling. */
+  const MAX_SKILL_FILE_BYTES = 1024 * 1024
+
+  /**
+   * Read one bundled skill markdown file; the name stays inside the declared
+   * list so the edit page cannot reach any other package file.
+   */
+  const readSkillFile = async (name) => {
+    if (!SKILL_FILES.includes(name)) throw new Error(`unknown skill file: ${name}`)
+    const target = path.join(SKILL_ASSETS_DIR, ...name.split('/'))
+    const content = await readFile(target, 'utf8').catch(() => null)
+    if (content === null) throw new Error(`skill file not found: ${name}`)
+    return { name, content }
+  }
+
+  /** Write (replace) one bundled skill markdown file; edits go live on the next skill load. */
+  const writeSkillFile = async (name, content) => {
+    if (!SKILL_FILES.includes(name)) throw new Error(`unknown skill file: ${name}`)
+    if (typeof content !== 'string' || content.trim().length === 0) {
+      throw new Error('content must be a non-empty string')
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_FILE_BYTES) {
+      throw new Error('skill file content exceeds the 1 MiB ceiling')
+    }
+    const target = path.join(SKILL_ASSETS_DIR, ...name.split('/'))
+    await fsp.writeFile(target, content, 'utf8')
+    return { name, saved: true }
+  }
+
   // ── agent tool ──────────────────────────────────────────────────────────────
 
   ctx.effect(() => ctx.tools.register({
@@ -446,6 +484,26 @@ export async function apply(ctx, config) {
               }
               return
             }
+            case '/skill-files': {
+              try {
+                const prompt = await lib.readingPrompt()
+                sendJson(res, 200, { ok: true, value: { files: SKILL_FILES, readingPrompt: prompt } })
+              } catch (error) {
+                sendJson(res, 200, { ok: false, error: messageOf(error) })
+              }
+              return
+            }
+            case '/skill-file': {
+              const name = queryParam(url, 'name')
+              if (name === undefined) return sendJson(res, 400, { code: 'bad-request', message: 'name is required' })
+              try {
+                const value = await readSkillFile(name)
+                sendJson(res, 200, { ok: true, value })
+              } catch (error) {
+                sendJson(res, 200, { ok: false, error: messageOf(error) })
+              }
+              return
+            }
             case '/pdf': {
               const name = queryParam(url, 'name')
               if (name === undefined) return sendJson(res, 400, { code: 'bad-request', message: 'name is required' })
@@ -503,6 +561,28 @@ export async function apply(ctx, config) {
               try {
                 const value = await lib.setChatSession(body.paper, String(body.sessionId ?? ''))
                 sendJson(res, 200, { ok: true, value })
+              } catch (error) {
+                sendJson(res, 200, { ok: false, error: messageOf(error) })
+              }
+              return
+            }
+            case '/skill-file': {
+              const body = await parseBody(req, res, ['name', 'content'])
+              if (body === undefined) return
+              try {
+                const value = await writeSkillFile(body.name, body.content)
+                sendJson(res, 200, { ok: true, value })
+              } catch (error) {
+                sendJson(res, 200, { ok: false, error: messageOf(error) })
+              }
+              return
+            }
+            case '/reading-prompt': {
+              const body = await parseBody(req, res, ['content'])
+              if (body === undefined) return
+              try {
+                await lib.saveReadingPrompt(body.content)
+                sendJson(res, 200, { ok: true, value: { saved: true } })
               } catch (error) {
                 sendJson(res, 200, { ok: false, error: messageOf(error) })
               }

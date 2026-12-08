@@ -810,6 +810,24 @@ export function createLibrary(settings) {
     await fsp.writeFile(paperappConfigPath, JSON.stringify(existing, null, 2), 'utf8')
   }
 
+  /**
+   * Persist the close-reading prompt to the original app's config file,
+   * preserving every other field recorded there.
+   */
+  const saveReadingPrompt = async (content) => {
+    if (typeof content !== 'string' || content.trim().length === 0) {
+      throw new Error('prompt content must be a non-empty string')
+    }
+    if (Buffer.byteLength(content, 'utf8') > MAX_NOTE_BYTES) {
+      throw new Error('prompt content exceeds the 4 MiB ceiling')
+    }
+    await fsp.mkdir(path.dirname(paperappConfigPath), { recursive: true })
+    const existing = await readPaperappConfig()
+    existing.summarize_prompt = content
+    await fsp.writeFile(paperappConfigPath, JSON.stringify(existing, null, 2), 'utf8')
+    return content
+  }
+
   return {
     workspace,
     ensureWorkspace,
@@ -837,6 +855,7 @@ export function createLibrary(settings) {
     readStudyFile,
     writeStudyFile,
     persistLegacyWorkspace,
+    saveReadingPrompt,
     readPaperappConfig,
   }
 }
